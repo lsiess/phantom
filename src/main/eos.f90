@@ -444,14 +444,15 @@ subroutine equationofstate(eos_type,ponrhoi,spsoundi,rhoi,xi,yi,zi,tempi,eni,gam
     if (tempi > 0.) then
        temperaturei = tempi
     else
-       temperaturei = min(0.67 * cgseni * mui / Rg, (cgseni*cgsrhoi/radconst)**0.25)
+      !  temperaturei = min(0.67 * cgseni * mui / Rg, (cgseni*cgsrhoi/radconst)**0.25)
+       temperaturei = (gammai - 1.) * cgseni * mui / Rg
     endif
     if (present(radxi)) then
        call equationofstate_gasradrec(cgsrhoi,cgseni*cgsrhoi,temperaturei,imui,X_i,1.-X_i-Z_i,&
                                       cgspresi,cgsspsoundi,gamma_eff,do_radiation=do_radiation,xi=radxi)
     else
        call equationofstate_gasradrec(cgsrhoi,cgseni*cgsrhoi,temperaturei,imui,X_i,1.-X_i-Z_i,&
-                                      cgspresi,cgsspsoundi,gamma_eff,do_radiation=do_radiation)
+                                      cgspresi,cgsspsoundi,gamma_eff,do_radiation=.true.)
     endif
     ponrhoi  = real(cgspresi / (unit_pressure * rhoi))
     spsoundi = real(cgsspsoundi / unit_velocity)
@@ -905,7 +906,7 @@ real function get_u_from_rhoT(rho,temp,eos_type,uguess) result(u)
     u = u / unit_ergg
 
  case(20) ! Ideal gas + radiation + recombination (from HORMONE, Hirai et al., 2020)
-    call calc_uP_from_rhoT_gasradrec(rho,temp,X_in,1.-X_in-Z_in,u,p,mu)
+    call calc_uP_from_rhoT_gasradrec(rho,temp,X_in,1.-X_in-Z_in,u,p,mu,do_radiation=.true.)
     u = u / unit_ergg
 
  case default
