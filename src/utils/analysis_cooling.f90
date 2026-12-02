@@ -76,7 +76,7 @@ subroutine test_cooling_solvers(dumpfile)
  use physcon,   only:Rg
  use units,     only:unit_ergg,unit_density
  use options,   only:icooling
- use eos,       only:ieos
+ use eos,       only:ieos,get_u_from_rhoT,X_in,Z_in
  ! For reading the input file:
  use units,            only:utime,umass,udist,set_units
  use infile_utils,     only:open_db_from_file,inopts,read_inopt,close_db
@@ -204,7 +204,7 @@ subroutine test_cooling_solvers(dumpfile)
     print *,'#Tin=',T_gas,', rho_cgs=',rho_gas,', imethod=',icool_method,', cooling funct =',ifunct,excitation_HI,k2
     do i = 1,ndt
        dt = tcool0*dti(i)
-       call energ_cooling_solver(ui,ui*T_on_u,dudt,rho,dt,mu,gamma,0.,K2,kappa)
+       call energ_cooling_solver(ui,T_gas,dudt,rho,dt,mu,gamma,0.,K2,kappa,X_in,Z_in)
        u = ui+dt*dudt
        Tout = max(u*T_on_u,T_floor)
        write(iunit,*) dti(i),dt,Tout,dudt,get_Texact(ifunct,T_gas,dt,tcool0,T_floor)
@@ -234,9 +234,7 @@ end subroutine test_cooling_solvers
 ! time integration of du/dt between t=0 and t=10*tcool
 !-----------------------------------------------------------
 subroutine integrate_cooling(file_in,ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa)
- use units,   only:unit_ergg
- use physcon, only:Rg
-
+ use eos, only:X_in,Z_in
  integer,          intent(in) :: ifunct
  real,             intent(in) :: tcool0,ui,rho,mu,gamma,T_gas,T_floor,tstart,kappa
  character(len=*), intent(in) :: file_in
@@ -255,7 +253,7 @@ subroutine integrate_cooling(file_in,ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,m
  open(newunit=iunit,file=file_in,status='replace')
  write(iunit,*) tstart,dT,Tout,dudt,get_Texact(99,T_gas,time,tcool0,T_floor)
  do while (time < tend)! .and. Tout > T_floor)
-    call energ_cooling_solver(u,u*T_on_u,dudt,rho,dt,mu,gamma,0.,dble(ifunct),kappa)
+    call energ_cooling_solver(u,T_from_u(rho,u,mu,gamma),dudt,rho,dt,mu,gamma,0.,dble(ifunct),kappa,X_in,Z_in)
     u = u+dt*dudt
     Tout = max(u*T_on_u,T_floor)
     time = time+dt
