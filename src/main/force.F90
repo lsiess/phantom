@@ -39,12 +39,12 @@ module forces
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: boundary, cooling, derivutils, dim, dust, eos, eos_shen,
-!   eos_stamatellos, growth, io, io_summary, kdtree, kernel, metric_tools,
-!   mpiderivs, mpiforce, mpikdtree, mpimemory, mpiutils, neighkdtree,
-!   nicil, options, part, physcon, ptmass, ptmass_heating, radiation_utils,
-!   shock_capturing, timestep, timestep_ind, timing, units, utils_gr,
-!   viscosity
+! :Dependencies: HIIRegion, boundary, cooling, derivutils, dim, dust, eos,
+!   eos_shen, eos_stamatellos, growth, io, io_summary, kdtree, kernel,
+!   metric_tools, mpiderivs, mpiforce, mpikdtree, mpimemory, mpiutils,
+!   neighkdtree, nicil, options, part, physcon, ptmass, ptmass_heating,
+!   radiation_utils, shock_capturing, timestep, timestep_ind, timing,
+!   units, utils_gr, viscosity
 !
  use dim, only:maxfsum,maxxpartveciforce,maxp,ndivcurlB,&
                maxdusttypes,maxdustsmall,do_radiation,maxpsph
@@ -156,6 +156,7 @@ module forces
        ifskxi         = 13, &
        ifskyi         = 14, &
        ifskzi         = 15, &
+!      16 is ifonrmaxi, in mpiforce: a maximum over MPI tasks (combine_cellforce)
        ipertouti      = 17, &
  !--dust array indexing
        ifdragxi       = 18, &
@@ -183,7 +184,9 @@ module forces
  !--pressure gradient for the radiative cooling approximation (icooling=9)
        igradpxi       = 35 + 5*(maxdustsmall-1), &
        igradpyi       = 36 + 5*(maxdustsmall-1), &
-       igradpzi       = 37 + 5*(maxdustsmall-1)
+       igradpzi       = 37 + 5*(maxdustsmall-1), &
+ !--HII regions: number of ionised neighbours
+       ifronti        = 38 + 5*(maxdustsmall-1)
 
  private
 
@@ -956,6 +959,8 @@ subroutine compute_forces(i,iamgasi,iamdusti,xpartveci,hi,hi1,hi21,hi41,gradhi,g
  use nicil,       only:nimhd_get_jcbcb,nimhd_get_dBdt
  use eos,         only:ieos,eos_is_non_ideal,use_var_comp,icooling
  use eos_stamatellos, only:getopac_opdep
+ use HIIRegion,   only:iH2R,is_ionised
+ use part,        only:imu
 #ifdef GRAVITY
  use kernel,      only:kernel_softening
  use ptmass,      only:use_regnbody
@@ -1504,6 +1509,12 @@ subroutine compute_forces(i,iamgasi,iamdusti,xpartveci,hi,hi1,hi21,hi41,gradhi,g
           vsigavi = 0.
           dBx = 0.; dBy = 0.; dBz = 0.; dB2 = 0.
           projBi = 0.; projBj = 0.; divBdiffterm = 0.
+       endif
+
+       !--HII regions: count the ionised gas neighbours of i,
+       !  also those whose kernel does not reach i (usej false with gravity)
+       if (iH2R > 0 .and. iamgasj) then
+          if (is_ionised(eos_vars(imu,j))) fsum(ifronti) = fsum(ifronti) + 1.
        endif
 
        !--get terms required for particle j
@@ -2762,7 +2773,7 @@ subroutine finish_cell_and_store_results(icall,cell,fxyzu,xyzh,vxyzu,poten,dt,dv
  use part,           only:iboundary,igas,isink,maxphase,maxvxyzu,nptmass,xyzmh_ptmass,eos_vars, &
                           massoftype,get_partinfo,tstop,strain_from_dvdx,ithick,iradP,sinks_have_heating,&
                           luminosity,nucleation,idK2,idkappa,dust_temp,ndustsmall,imu,&
-                          igamma,aprmassoftype
+                          igamma,aprmassoftype,iX,iZ
  use cooling,        only:energ_cooling,cooling_in_step
  use ptmass_heating, only:energ_sinkheat
  use dust,           only:drag_implicit
@@ -2788,6 +2799,7 @@ subroutine finish_cell_and_store_results(icall,cell,fxyzu,xyzh,vxyzu,poten,dt,dv
  use io,             only:warning
  use physcon,        only:c,kboltz
  use eos_stamatellos,only:duSPH,gradP_cool
+ use HIIRegion,      only:iH2R,is_ionised,is_fully_ionised
  integer,         intent(in)    :: icall
  type(cellforce), intent(inout) :: cell
  real,            intent(inout) :: fxyzu(:,:)
@@ -3161,21 +3173,26 @@ subroutine finish_cell_and_store_results(icall,cell,fxyzu,xyzh,vxyzu,poten,dt,dv
                    ! abundances in the 'abund' format
                    !
                    call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                        dust_temp(i),eos_vars(imu,i), eos_vars(igamma,i))
+                        dust_temp(i),eos_vars(imu,i), eos_vars(igamma,i),&
+                        X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                 elseif (store_dust_temperature) then
                    ! cooling with stored dust temperature
                    if (do_nucleation) then
                       call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                           dust_temp(i),eos_vars(imu,i),eos_vars(igamma,i),nucleation(idK2,i),nucleation(idkappa,i))
+                           dust_temp(i),eos_vars(imu,i),eos_vars(igamma,i),nucleation(idK2,i),nucleation(idkappa,i),&
+                           X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                    elseif (update_muGamma) then
                       call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                           dust_temp(i),eos_vars(imu,i),eos_vars(igamma,i))
+                           dust_temp(i),eos_vars(imu,i),eos_vars(igamma,i),&
+                           X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                    else
-                      call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,dust_temp(i))
+                      call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,dust_temp(i),&
+                           X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                    endif
                 else
                    ! cooling without stored dust temperature
-                   call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool)
+                   call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
+                        X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                 endif
                 fxyz4 = fxyz4 + fac*dudtcool
              endif
@@ -3185,6 +3202,12 @@ subroutine finish_cell_and_store_results(icall,cell,fxyzu,xyzh,vxyzu,poten,dt,dv
           else
              if (maxvxyzu >= 4) then
                 fxyzu(4,i) = fxyz4
+                !--HII regions: the neutral gas away from the ionisation front (no ionised
+                !  neighbour) is isothermal, its shocks are not heated
+                if (iH2R > 0) then
+                   if (is_fully_ionised(eos_vars(imu,i)) .or. &
+                       (.not.is_ionised(eos_vars(imu,i)) .and. fsum(ifronti) <= 0.)) fxyzu(4,i) = 0.
+                endif
                 if (icooling == 9) then
                    call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,duhydro=fxyz4,ipart=i)
                    dusph(i) = fxyz4

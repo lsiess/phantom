@@ -298,7 +298,7 @@ subroutine cons2prim_everything(npart,xyzh,vxyzu,dvdx,rad,eos_vars,radprop,&
 !$omp shared(ieos,nucleation,nden_nimhd,eta_nimhd) &
 !$omp shared(iphase,maxphase,maxp) &
 !$omp shared(use_dustfrac,dustfrac,dustevol,this_is_a_test,ndustsmall,alphaind,dvdx) &
-!$omp shared(iopacity_type,use_var_comp,do_nucleation,update_muGamma,implicit_radiation) &
+!$omp shared(iopacity_type,use_var_comp,do_nucleation,update_muGamma,implicit_radiation,gmw) &
 !$omp private(i,spsound,rhoi,p_on_rhogas,rhogas,gasfrac,uui) &
 !$omp private(Bxi,Byi,Bzi,psii,Bi,temperaturei,ierr) &
 !$omp private(xi,yi,zi,hi) &
@@ -341,6 +341,10 @@ subroutine cons2prim_everything(npart,xyzh,vxyzu,dvdx,rad,eos_vars,radprop,&
           X_i = eos_vars(iX,i)
           Z_i = eos_vars(iZ,i)
        endif
+       !--HII regions: mu set by the HII routines, for the temperature
+       if (ieos == 21) then
+          mui = eos_vars(imu,i)
+       endif
        if (do_nucleation) then
           mui    = nucleation(idmu,i)
           gammai = nucleation(idgamma,i)
@@ -350,7 +354,7 @@ subroutine cons2prim_everything(npart,xyzh,vxyzu,dvdx,rad,eos_vars,radprop,&
           gammai = eos_vars(igamma,i)
        endif
        if (use_krome) gammai = eos_vars(igamma,i)
-       if (ieos==22) mui = eos_vars(imu,i)
+
        if (maxvxyzu >= 4) then
           uui = vxyzu(4,i)
           if (uui < 0. .and. .not. ieos==23) then

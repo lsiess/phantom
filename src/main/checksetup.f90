@@ -15,9 +15,9 @@ module checksetup
 ! :Runtime parameters: None
 !
 ! :Dependencies: HIIRegion, apr, boundary, boundary_dyn, centreofmass, dim,
-!   dust, dust_formation, eos, externalforces, inject, io, metric,
-!   metric_tools, nicil, options, part, physcon, ptmass, ptmass_radiation,
-!   sortutils, timestep, units, utils_gr
+!   dust, dust_formation, eos, externalforces, io, metric, metric_tools,
+!   nicil, options, part, physcon, ptmass, ptmass_radiation, sortutils,
+!   timestep, units, utils_gr
 !
  implicit none
  public :: check_setup
@@ -46,7 +46,7 @@ subroutine check_setup(nerror,nwarn,restart)
                 iphase,maxphase,isetphase,labeltype,igas,maxtypes,&
                 idust,xyzmh_ptmass,vxyz_ptmass,iboundary,isdeadh,ll,ideadhead,&
                 kill_particle,shuffle_part,iamtype,iamdust,Bxyz,rad,radprop, &
-                remove_particle_from_npartoftype,gr,eos_vars,itemp
+                remove_particle_from_npartoftype,gr,eos_vars,itemp,sinks_have_winds
  use eos,             only:gamma,polyk,eos_requires_polyk,ieos_helmholtz
  use centreofmass,    only:get_centreofmass
  use apr,             only:sync_aprmassoftype
@@ -61,7 +61,6 @@ subroutine check_setup(nerror,nwarn,restart)
  use metric_tools,    only:imetric,imet_minkowski
  use physcon,         only:au,solarm
  use dust,            only:drag_implicit
- use inject,          only:inject_type
  integer, intent(out) :: nerror,nwarn
  logical, intent(in), optional :: restart
  integer      :: i,nbad,itype,iu,ndead
@@ -135,7 +134,7 @@ subroutine check_setup(nerror,nwarn,restart)
  elseif (npart==0 .and. nptmass==0) then
     if (id==master) print*,'WARNING! setup: npart = 0 (and no sink particles either)'
     nwarn = nwarn + 1
- elseif (npart==0 .and. inject_type /= 'wind') then
+ elseif (npart==0 .and. .not.sinks_have_winds(nptmass,xyzmh_ptmass)) then
     if (id==master) print*,'WARNING! setup contains no SPH particles (but has ',nptmass,' point masses)'
     nwarn = nwarn + 1
  endif
@@ -254,7 +253,7 @@ subroutine check_setup(nerror,nwarn,restart)
        nerror = nerror + 1
     endif
  else
-    if (abs(gamma-1.) > tiny(gamma) .and. (ieos /= 2 .and. ieos /= 5 .and. ieos /=9 .and. ieos /=22)) then
+    if (abs(gamma-1.) > tiny(gamma) .and. (ieos /= 2 .and. ieos /= 5 .and. ieos /=9)) then
        print*,'*** ERROR: using isothermal EOS, but gamma = ',gamma
        gamma = 1.
        print*,'*** Resetting gamma to 1, gamma = ',gamma
@@ -1182,22 +1181,21 @@ end subroutine check_regnbody
 subroutine check_HIIRegion(nerror)
  use HIIRegion, only:iH2R
  use eos,       only:ieos
- use dim,       only:gr,mpi,periodic
- use options,   only:icooling
+ use dim,       only:gr,mpi,periodic,maxvxyzu
  integer, intent(inout) :: nerror
- if (iH2R > 0 .and. ieos/=21 .and. ieos/=22) then
-    print "(/,a,/)", "Error: If HII activated, eos == 21 or 22 is mandatory..."
+ if (iH2R > 0 .and. ieos /= 21) then
+    print "(/,a,/)", "Error: If HII activated, use ieos = 21"
     nerror = nerror + 1
  endif
- if (iH2R > 0 .and. ieos==22 .and. icooling==0) then
-    print "(/,a,/)", "Error: ieos==22 need cooling at edges of HII Region"
+ if (ieos == 21 .and. (iH2R == 0 .or. maxvxyzu < 4)) then
+    print "(/,a,/)", "Error: ieos = 21 needs HII regions (iH2R > 0) and the thermal energy (ISOTHERMAL=no)"
     nerror = nerror + 1
  endif
  if (iH2R > 0 .and. gr) then
     print "(/,a,/)", "Error: Gr is not compatible with HII Region"
     nerror = nerror + 1
  endif
- if (iH2R > 0 .and. mpi) then
+ if ((iH2R /= 0 .and. iH2R/=4) .and. mpi) then
     print "(/,a,/)", "Error: MPI is not compatible with HII Region"
     nerror = nerror + 1
  endif

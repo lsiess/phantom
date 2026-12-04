@@ -44,7 +44,7 @@ module dim
 #else
  integer, parameter :: maxptmass = 1000
 #endif
- integer, parameter :: nsinkproperties = 30
+ integer, parameter :: nsinkproperties = 36
 
  ! storage of thermal energy or not
 #ifdef ISOTHERMAL
@@ -144,7 +144,7 @@ module dim
                                    radensumden
 
  ! fsum
- integer, parameter :: fsumvars = 31 ! Number of scalars in fsum
+ integer, parameter :: fsumvars = 32 ! Number of scalars in fsum
  integer, parameter :: fsumarrs = 5  ! Number of arrays  in fsum
  integer, parameter :: maxfsum  = fsumvars + &                  ! Total number of values
                                   fsumarrs*(maxdusttypes-1) + &

@@ -22,11 +22,11 @@ module step_lf_global
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: boundary_dyn, cons2prim, cons2primsolver, cooling,
-!   cooling_radapprox, damping, deriv, dim, dynamic_dtmax, eos, extern_gr,
-!   growth, io, io_summary, metric_tools, mpiutils, options, part,
-!   porosity, ptmass, shock_capturing, substepping, timestep, timestep_ind,
-!   timing, utils_gr
+! :Dependencies: HIIRegion, boundary_dyn, cons2prim, cons2primsolver,
+!   cooling, cooling_radapprox, damping, deriv, dim, dynamic_dtmax, eos,
+!   extern_gr, growth, io, io_summary, metric_tools, mpiutils, options,
+!   part, porosity, ptmass, shock_capturing, substepping, timestep,
+!   timestep_ind, timing, utils_gr
 !
  use dim,  only:maxp,maxvxyzu,do_radiation,ind_timesteps
  use part, only:vpred,Bpred,dustpred,ppred
@@ -102,7 +102,7 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
                           iphase,iamtype,maxphase,igas,idust,mhd,&
                           iamboundary,get_ntypes,npartoftypetot,apr_level,&
                           dustfrac,dustevol,ddustevol,eos_vars,alphaind,nptmass,&
-                          dustprop,ddustprop,dustproppred,pxyzu,dens,metrics,ics,&
+                          dustprop,ddustprop,dustproppred,pxyzu,dens,metrics,ics,imu,iX,iZ,&
                           filfac,filfacpred,mprev,filfacprev,&
                           fxyz_ptmass_tree
  use part,           only:nptmass,xyzmh_ptmass,vxyz_ptmass,fxyz_ptmass, &
@@ -123,8 +123,9 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
  use metric_tools,   only:imet_minkowski,imetric
  use cons2prim,      only:cons2primall,cons2primall_sink
  use extern_gr,      only:get_grforce_all
- use cooling,        only:ufloor,cooling_in_step,Tfloor
+ use cooling,        only:ufloor,cooling_in_step,Tfloor,apply_ufloor
  use cooling_radapprox,only:radcool_evolve_ui
+ use HIIRegion,      only:iH2R,relax_u_HIIR
  use timing,         only:increment_timer,get_timings,itimer_substep,itimer_predict,itimer_correct
  use growth,         only:check_dustprop
  use porosity,       only:get_filfac
@@ -177,9 +178,10 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
  call get_timings(t1,tcpu1)
  !$omp parallel do default(none) &
  !$omp shared(npart,xyzh,vxyzu,fxyzu,iphase,hdtsph,store_itype) &
- !$omp shared(rad,drad,pxyzu) &
+ !$omp shared(rad,drad,iH2R,pxyzu,dtsph) &
  !$omp shared(Bevol,dBevol,dustevol,ddustevol,use_dustfrac) &
  !$omp shared(dustprop,ddustprop,dustproppred,ufloor,icooling,Tfloor,rho) &
+ !$omp shared(eos_vars) &
  !$omp shared(mprev,filfacprev,filfac,use_porosity) &
  !$omp shared(ibin,ibin_old,twas,timei) &
  !$omp firstprivate(itype) &
@@ -211,15 +213,15 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
           else
              vxyzu(:,i) = vxyzu(:,i) + hdti*fxyzu(:,i)
           endif
+          !--HII regions, global timesteps: relaxation over the whole step
+          if (iH2R > 0 .and. itype == igas .and. .not.ind_timesteps) then
+             vxyzu(4,i) = relax_u_HIIR(vxyzu(4,i),xyzh(4,i),eos_vars(imu,i),dtsph)
+          endif
        endif
 
        !--floor the thermal energy if requested and required
-       if (ufloor > 0. .and. icooling /= 9) then
-          if (vxyzu(4,i) < ufloor) then
-             vxyzu(4,i) = ufloor
-             nvfloorp   = nvfloorp + 1
-          endif
-       endif
+       if (ufloor > 0. .and. icooling /= 9) call apply_ufloor(vxyzu(4,i),rho(i),&
+            eos_vars(imu,i),eos_vars(iX,i),eos_vars(iZ,i),nvfloorp)
        if (use_porosity) then
           mprev(i) = dustprop(1,i)
           filfacprev(i) = filfac(i)
@@ -300,7 +302,7 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
 !$omp parallel do default(none) schedule(static) &
 !$omp shared(maxp,maxphase,maxalpha) &
 !$omp shared(xyzh,vxyzu,vpred,fxyzu,divcurlv,npart,store_itype,rho) &
-!$omp shared(pxyzu,ppred) &
+!$omp shared(pxyzu,ppred,iH2R) &
 !$omp shared(Bevol,dBevol,Bpred,dtsph,iphase) &
 !$omp shared(dustevol,ddustprop,dustprop,dustproppred,dustfrac,ddustevol,dustpred,use_dustfrac) &
 !$omp shared(filfac,filfacpred,use_porosity) &
@@ -353,15 +355,15 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
           else
              vpred(:,i) = vxyzu(:,i) + hdti*fxyzu(:,i)
           endif
+          !--HII regions, individual timesteps: the forces see u relaxed
+          if (iH2R > 0 .and. itype == igas .and. ind_timesteps) then
+             vpred(4,i) = relax_u_HIIR(vpred(4,i),xyzh(4,i),eos_vars(imu,i),hdti)
+          endif
        endif
 
        !--floor the thermal energy if requested and required
-       if (ufloor > 0.) then
-          if (vpred(4,i) < ufloor) then
-             vpred(4,i) = ufloor
-             nvfloorps  = nvfloorps + 1
-          endif
-       endif
+       if (ufloor > 0.) call apply_ufloor(vpred(4,i),rho(i),&
+            eos_vars(imu,i),eos_vars(iX,i),eos_vars(iZ,i),nvfloorps)
        if (use_porosity) filfacpred(i) = filfac(i)
        if (use_dustgrowth .and. itype==idust) then
           dustproppred(:,i) = dustprop(:,i) + hdti*ddustprop(:,i)
@@ -474,8 +476,8 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
     call get_timings(t1,tcpu1)
 !$omp parallel default(none) &
 !$omp shared(xyzh,vxyzu,vpred,fxyzu,npart,hdtsph,store_itype) &
-!$omp shared(pxyzu,ppred) &
-!$omp shared(Bevol,dBevol,iphase,its) &
+!$omp shared(pxyzu,ppred,iH2R) &
+!$omp shared(Bevol,dBevol,iphase,its,eos_vars) &
 !$omp shared(dustevol,ddustevol,use_dustfrac) &
 !$omp shared(dustprop,ddustprop,dustproppred) &
 !$omp shared(xyzmh_ptmass,vxyz_ptmass,fxyz_ptmass,nptmass) &
@@ -513,6 +515,10 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
                    else
                       vxyzu(:,i) = vxyzu(:,i) + dti*fxyzu(:,i)
                    endif
+                   !--HII regions: relaxation over the kick of the active particle
+                   if (iH2R > 0 .and. itype == igas) then
+                      vxyzu(4,i) = relax_u_HIIR(vxyzu(4,i),xyzh(4,i),eos_vars(imu,i),dti)
+                   endif
                 endif
 
                 if (use_dustgrowth .and. itype==idust) dustprop(:,i) = dustprop(:,i) + dti*ddustprop(:,i)
@@ -543,12 +549,8 @@ subroutine step(npart,nactive,t,dtsph,dtextforce,dtnew)
              endif
 
              !--floor the thermal energy if requested and required
-             if (ufloor > 0.) then
-                if (vxyzu(4,i) < ufloor .and. icooling /= 9) then
-                   vxyzu(4,i) = ufloor
-                   nvfloorc   = nvfloorc + 1
-                endif
-             endif
+             if (ufloor > 0. .and. icooling /= 9) call apply_ufloor(vxyzu(4,i),rho(i),&
+                  eos_vars(imu,i),eos_vars(iX,i),eos_vars(iZ,i),nvfloorc)
 
              if (itype==idust .and. use_dustgrowth) dustprop(:,i) = dustprop(:,i) + hdti*ddustprop(:,i)
              if (itype==igas) then

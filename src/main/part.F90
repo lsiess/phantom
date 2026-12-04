@@ -63,7 +63,8 @@ module part
 !
  integer(kind=8)              :: norig
  integer(kind=8), allocatable :: iorig(:)
- integer(kind=8), allocatable :: iseed_sink(:)
+ integer(kind=8), allocatable :: iseed_sink(:)  ! sink that emitted each particle (winds or injection)
+ logical :: use_winds = .false.  ! whether any sink particle emits a wind (mass loss rate > 0)
 !
 !--storage of dust properties
 !
@@ -230,6 +231,14 @@ module part
  integer, parameter :: inseed   = 27 ! number of seeds into a sink (icreate_sinks == 2)
  integer, parameter :: irbondi  = 28 ! Bondi radius
  integer, parameter :: ipbondi  = 29 ! external pressure at the Bondi radius
+ ! number of the next wind shell to emit; before the first emission, minus the number of
+ ! background shells laid down when the wind starts (0 if none)
+ integer, parameter :: iwshell  = 31
+ integer, parameter :: iPpuls   = 32 ! wind pulsation period (0 if the wind does not pulsate)
+ integer, parameter :: ivpuls   = 33 ! velocity amplitude of the pulsation (piston velocity)
+ integer, parameter :: ijetang  = 34 ! half opening angle of polar jets in radians (0 if no jets)
+ integer, parameter :: ivjet    = 35 ! velocity at the edge of the jets
+ integer, parameter :: iBwind   = 36 ! magnetic flux of the wind, B_r r^2 (radial field, falling as 1/r^2)
  integer, parameter :: ndptmass = 13 ! number of properties to conserve after a accretion phase or merge
 
  real,    allocatable :: xyzmh_ptmass(:,:)
@@ -246,7 +255,9 @@ module part
     'tlast    ','lum      ','Teff     ','Reff     ','mdotloss ',&
     'mdotav   ','mprev    ','massenc  ','J2       ','Rstrom   ',&
     'rate_ion ','tbirth   ','vwind    ','Twind    ','ieject   ',&
-    'sftype   ','nseed    ','Rbondi   ','Pr_Bondi ','alpha    '/)
+    'sftype   ','nseed    ','Rbondi   ','Pr_Bondi ','alpha    ',&
+    'wshell   ','Ppuls    ','vpuls    ','jetangle ','vjet     ',&
+    'Bwind    '/)
  character(len=*), parameter :: vxyz_ptmass_label(3) = (/'vx','vy','vz'/)
 !
 !--self-gravity
@@ -296,6 +307,12 @@ module part
 !--KROME variables
 !
  real, allocatable :: T_gas_cool(:)
+!
+!--per-particle state of the Stamatellos cooling (icooling=9), allocated by init_coolra
+!
+ real, allocatable :: ttherm_store(:),ueqi_store(:),tau_store(:),du_store(:)
+ real, allocatable :: gradP_cool(:) ! gradP_cool=gradP/rho
+ real, allocatable :: duSPH(:)
 !
 !--radiation hydro, evolved quantities (which have time derivatives)
 !
@@ -416,7 +433,9 @@ module part
 !  number of dust species, plus the dust arrays and the chemical abundances
 !
  integer, parameter :: ipartbufsize = 142 + 6*maxdustsmall + 2*maxdusttypes &
-                                    + max(nabundances,krome_nmols)
+                                    + max(nabundances,krome_nmols) &
+                                    + 3 + n_nden_phantom & ! Bxyz, nden_nimhd
+                                    + 6  ! Stamatellos cooling stores
 
  real            :: hfact,Bextx,Bexty,Bextz,tolh
  integer         :: npart
@@ -483,7 +502,7 @@ subroutine allocate_part
  call allocate_array('apr_level',apr_level,maxp_apr)
  call allocate_array('Bxyz', Bxyz, 3, maxmhd)
  call allocate_array('iorig', iorig, maxp)
- call allocate_array('iseed_sink', iseed_sink, maxp*merge(1,0,inject_parts))
+ call allocate_array('iseed_sink', iseed_sink, maxp*merge(1,0,inject_parts .or. use_winds))
  call allocate_array('dustprop', dustprop, 2, maxp_growth)
  call allocate_array('dustgasprop', dustgasprop, 4, maxp_growth)
  call allocate_array('Vrel_disp', Vrel_disp, maxp_growth)
@@ -986,6 +1005,19 @@ end function sinks_have_luminosity
 
 !------------------------------------------------------------------------
 !+
+!  Query function to see if any sink particles emit a wind
+!+
+!------------------------------------------------------------------------
+logical function sinks_have_winds(nptmass,xyzmh_ptmass)
+ integer, intent(in) :: nptmass
+ real,    intent(in) :: xyzmh_ptmass(:,:)
+
+ sinks_have_winds = any(xyzmh_ptmass(imloss,1:nptmass) > 0.)
+
+end function sinks_have_winds
+
+!------------------------------------------------------------------------
+!+
 !  Query function to see if any sink particles have heating
 !+
 !------------------------------------------------------------------------
@@ -1386,7 +1418,6 @@ end function strain_from_dvdx
 !+
 !----------------------------------------------------------------
 subroutine copy_particle(src,dst,new_part)
- use dim, only:inject_parts
  integer, intent(in) :: src, dst
  logical, intent(in) :: new_part
 
@@ -1430,13 +1461,14 @@ subroutine copy_particle(src,dst,new_part)
  if (do_nucleation) nucleation(:,dst) = nucleation(:,src)
  if (itau_alloc == 1) tau(dst) = tau(src)
  if (itauL_alloc == 1) tau_lucy(dst) = tau_lucy(src)
+ call copy_stamatellos_stores(src,dst)
 
  if (new_part) then
     iorig(dst) = new_iorig() ! we are creating a new particle; give it a new ID
  else
     iorig(dst) = iorig(src) ! we are moving the particle within the list; maintain ID
  endif
- if (inject_parts) iseed_sink(dst) = iseed_sink(src)
+ if (size(iseed_sink) > 0) iseed_sink(dst) = iseed_sink(src)
 
 end subroutine copy_particle
 
@@ -1450,7 +1482,6 @@ end subroutine copy_particle
 !+
 !----------------------------------------------------------------
 subroutine copy_particle_all(src,dst,new_part)
- use dim, only:inject_parts
  integer, intent(in) :: src,dst
  logical, intent(in) :: new_part
 
@@ -1540,6 +1571,7 @@ subroutine copy_particle_all(src,dst,new_part)
  if (use_krome) then
     T_gas_cool(dst)       = T_gas_cool(src)
  endif
+ call copy_stamatellos_stores(src,dst)
  ibelong(dst) = ibelong(src)
  if (use_apr) then
     apr_level(dst)      = apr_level(src)
@@ -1550,7 +1582,7 @@ subroutine copy_particle_all(src,dst,new_part)
  else
     iorig(dst) = iorig(src) ! we are moving the particle within the list; maintain ID
  endif
- if (inject_parts) iseed_sink(dst) = iseed_sink(src)
+ if (size(iseed_sink) > 0) iseed_sink(dst) = iseed_sink(src)
 
 end subroutine copy_particle_all
 
@@ -1663,6 +1695,25 @@ subroutine combine_two_particles(keep,discard)
  call kill_particle(discard,npartoftype)
 
 end subroutine combine_two_particles
+
+!------------------------------------------------------------------
+!+
+!  copy per-particle state of Stamatellos cooling (allocated with icooling=9)
+!+
+!------------------------------------------------------------------
+subroutine copy_stamatellos_stores(src,dst)
+ integer, intent(in) :: src,dst
+
+ if (allocated(ttherm_store)) then
+    ttherm_store(dst) = ttherm_store(src)
+    ueqi_store(dst)   = ueqi_store(src)
+    tau_store(dst)    = tau_store(src)
+    du_store(dst)     = du_store(src)
+    gradP_cool(dst)   = gradP_cool(src)
+    duSPH(dst)        = duSPH(src)
+ endif
+
+end subroutine copy_stamatellos_stores
 
 !------------------------------------------------------------------
 !+
@@ -1794,7 +1845,6 @@ end subroutine change_status_pos
 subroutine fill_sendbuf(i,xtemp,nbuf)
  use io,       only:fatal
  use mpiutils, only:fill_buffer
- use dim,      only:inject_parts
  integer, intent(in)  :: i
  real,    intent(out) :: xtemp(ipartbufsize)
  integer, intent(out) :: nbuf
@@ -1834,6 +1884,8 @@ subroutine fill_sendbuf(i,xtemp,nbuf)
        call fill_buffer(xtemp,Bpred(:,i),nbuf)
        if (maxmhdan==maxp) call fill_buffer(xtemp,dBevol(:,i),nbuf)
        if (maxmhdni==maxp) call fill_buffer(xtemp,eta_nimhd(:,i),nbuf)
+       call fill_buffer(xtemp,Bxyz(:,i),nbuf)
+       if (maxmhdni==maxp) call fill_buffer(xtemp,nden_nimhd(:,i),nbuf)
     endif
     if (do_radiation) then
        call fill_buffer(xtemp,rad(:,i),nbuf)
@@ -1870,6 +1922,15 @@ subroutine fill_sendbuf(i,xtemp,nbuf)
     endif
     call fill_buffer(xtemp, eos_vars(:,i),nbuf)
     if (use_krome) call fill_buffer(xtemp, T_gas_cool(i),nbuf)
+    if (allocated(ttherm_store)) then
+       !--per-particle state of the Stamatellos cooling (icooling=9)
+       call fill_buffer(xtemp, ttherm_store(i),nbuf)
+       call fill_buffer(xtemp, ueqi_store(i),nbuf)
+       call fill_buffer(xtemp, tau_store(i),nbuf)
+       call fill_buffer(xtemp, du_store(i),nbuf)
+       call fill_buffer(xtemp, gradP_cool(i),nbuf)
+       call fill_buffer(xtemp, duSPH(i),nbuf)
+    endif
     if (store_dust_temperature) then
        call fill_buffer(xtemp, dust_temp(i),nbuf)
     endif
@@ -1890,7 +1951,7 @@ subroutine fill_sendbuf(i,xtemp,nbuf)
        call fill_buffer(xtemp,twas(i),nbuf)
     endif
     call fill_buffer(xtemp,iorig(i),nbuf)
-    if (inject_parts) call fill_buffer(xtemp,iseed_sink(i),nbuf)
+    if (size(iseed_sink) > 0) call fill_buffer(xtemp,iseed_sink(i),nbuf)
     if (use_apr) call fill_buffer(xtemp,apr_level(i),nbuf)
  endif
  if (nbuf > ipartbufsize) call fatal('fill_sendbuf','error: send buffer size overflow',var='nbuf',ival=nbuf)
@@ -1905,7 +1966,6 @@ end subroutine fill_sendbuf
 !----------------------------------------------------------------
 subroutine unfill_buffer(ipart,xbuf)
  use mpiutils, only:unfill_buf
- use dim,      only:inject_parts
  integer, intent(in) :: ipart
  real,    intent(in) :: xbuf(ipartbufsize)
  integer :: j
@@ -1939,6 +1999,8 @@ subroutine unfill_buffer(ipart,xbuf)
     Bpred(:,ipart)      = real(unfill_buf(xbuf,j,maxBevol),kind=kind(Bevol))
     if (maxmhdan==maxp) dBevol(:,ipart) = real(unfill_buf(xbuf,j,size(dBevol,1)),kind=kind(dBevol))
     if (maxmhdni==maxp) eta_nimhd(:,ipart) = unfill_buf(xbuf,j,size(eta_nimhd,1))
+    Bxyz(:,ipart) = real(unfill_buf(xbuf,j,3),kind=kind(Bxyz))
+    if (maxmhdni==maxp) nden_nimhd(:,ipart) = unfill_buf(xbuf,j,size(nden_nimhd,1))
  endif
  if (do_radiation) then
     rad(:,ipart)     = real(unfill_buf(xbuf,j,maxirad))
@@ -1975,6 +2037,14 @@ subroutine unfill_buffer(ipart,xbuf)
  endif
  eos_vars(:,ipart) = unfill_buf(xbuf,j,maxeosvars)
  if (use_krome) T_gas_cool(ipart) = unfill_buf(xbuf,j)
+ if (allocated(ttherm_store)) then
+    ttherm_store(ipart) = unfill_buf(xbuf,j)
+    ueqi_store(ipart)   = unfill_buf(xbuf,j)
+    tau_store(ipart)    = unfill_buf(xbuf,j)
+    du_store(ipart)     = unfill_buf(xbuf,j)
+    gradP_cool(ipart)   = unfill_buf(xbuf,j)
+    duSPH(ipart)        = unfill_buf(xbuf,j)
+ endif
  if (store_dust_temperature) then
     dust_temp(ipart)    = unfill_buf(xbuf,j)
  endif
@@ -1994,7 +2064,7 @@ subroutine unfill_buffer(ipart,xbuf)
     twas(ipart)         = unfill_buf(xbuf,j)
  endif
  iorig(ipart)           = nint(unfill_buf(xbuf,j),kind=8)
- if (inject_parts) iseed_sink(ipart) = nint(unfill_buf(xbuf,j),kind=8)
+ if (size(iseed_sink) > 0) iseed_sink(ipart) = nint(unfill_buf(xbuf,j),kind=8)
  if (use_apr) apr_level(ipart) = nint(unfill_buf(xbuf,j),kind=kind(apr_level))
 
 !--just to be on the safe side, set other things to zero

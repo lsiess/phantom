@@ -112,9 +112,8 @@ SRCDUST+= growth_coala.f90
 ifdef SRCINJECT
     INJECT_PARTICLES=yes
 else
-    # compile with default wind injection modules but INJECT_PARTICLES=yes or no
-    # is still optional in the setup block
-    SRCINJECT=set_binary.f90 inject_wind.f90
+    # no particle injection by default (winds from sink particles are part of the main code)
+    SRCINJECT=set_binary.f90 inject_none.f90
 endif
 
 #---  live feedback from mcfost
@@ -483,7 +482,7 @@ SRCCHEM= fs_data.f90 mol_data.f90 utils_spline.f90 \
          cooling_koyamainutsuka.f90 \
          cooling_ism.f90 \
          cooling_molecular.f90 \
-	 cooling_radapprox.f90\
+         cooling_radapprox.f90\
          cooling_functions.f90 \
          cooling_solver.f90 \
          h2chem.f90 cooling.f90
@@ -515,7 +514,7 @@ SOURCES= physcon.f90 ${CONFIG} ${SRCKERNEL} io.F90 units.f90 geometry.f90 \
          partinject.f90 utils_inject.f90 dust_formation.f90 ptmass_radiation.f90 ptmass_heating.f90 ptmass_tree.f90 \
          utils_deriv.f90 utils_neighcompact.f90 utils_implicit.f90 mpi_radiation.F90 radiation_implicit.f90 ${SRCTURB} \
          grids_for_setup.f90\
-         ${SRCINJECT_DEPS} wind_equations.f90 wind.F90  \
+         ${SRCINJECT_DEPS} wind_equations.f90 wind.F90 ptmass_wind.f90 \
          krome.F90 memory.f90 ${SRCRW_DUMPS} ${SRCINJECT} injection.f90 \
          H2regions.f90 subgroup.f90 \
          quitdump.f90 dens.F90\
@@ -637,13 +636,12 @@ phantomsetup: setup
 
 SRCSETSTAR= prompting.f90 density_profiles.f90 readwrite_kepler.f90 readwrite_mesa.f90 readwrite_aton.f90 \
             set_cubic_core.f90 set_fixedentropycore.f90 set_softened_core.f90 \
-            set_star_utils.f90 relax_star.f90 set_star.f90 set_orbit.f90
+            set_star_utils.f90 relax_star.f90 set_star.f90 set_hierarchical.f90 set_orbit.f90
 
 SRCSETUP= utils_omp.f90 setup_params.f90 \
           ${SRCSETSTAR} set_dust_options.f90 set_units.f90 \
           set_slab.f90 utils_filenames.f90 utils_tables.f90 \
           grids_for_setup.f90 set_disc.f90 \
-          set_hierarchical.f90 \
           velfield_fromcubes.f90 set_vfield.f90 set_Bfield.f90 \
           ${SETUPFILE}
 
@@ -1156,7 +1154,8 @@ cleanmultirun:
 #
 SRCBIN = prompting.f90 utils_datafiles.f90 datafiles.f90 ${CONFIG} physcon.f90 io.F90 \
          utils_filenames.f90 mpi_utils.F90 utils_allocate.f90 dtype_kdtree.F90 utils_orbits.f90 \
-         utils_infiles.f90 units.f90 set_binary.f90 set_orbit.f90 test_binary.f90 testbinary.f90
+         utils_infiles.f90 units.f90 set_binary.f90 set_hierarchical_utils.f90 set_hierarchical.f90 \
+         set_orbit.f90 test_binary.f90 testbinary.f90
 OBJBIN1 = ${SRCBIN:.f90=.o}
 OBJBIN = ${OBJBIN1:.F90=.o}
 

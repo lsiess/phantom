@@ -15,10 +15,11 @@ module evolve_utils
 ! :Runtime parameters: None
 !
 ! :Dependencies: analysis, checkconserved, dim, dynamic_dtmax, energies,
-!   evwrite, externalforces, fileutils, forcing, injection, io, io_control,
-!   io_summary, mf_write, mpiderivs, mpikdtree, mpiutils, options, part,
-!   ptmass, readwrite_dumps, readwrite_infile, subgroup, substepping,
-!   timestep, timestep_ind, timing, utils_apr
+!   evwrite, externalforces, fileutils, forcing, inject, injection, io,
+!   io_control, io_summary, mf_write, mpiderivs, mpikdtree, mpiutils,
+!   options, part, partinject, ptmass, ptmass_wind, readwrite_dumps,
+!   readwrite_infile, subgroup, substepping, timestep, timestep_ind,
+!   timing, utils_apr
 !
  implicit none
  public :: update_time_and_dt
@@ -26,6 +27,7 @@ module evolve_utils
  public :: write_ev_files
  public :: check_and_write_dump
  public :: print_log
+ public :: inject_particles_and_winds
 
  integer, parameter :: ntaskvals = 13 ! values per task in the per-task summary
 
@@ -175,7 +177,7 @@ end subroutine ptmass_create_and_update_forces
 subroutine write_ev_files(ntot,time,dt,nskip,nskipped,nskipped_sink,at_dump_time)
  use io,             only:iverbose
  use checkconserved, only:check_conservation_errors
- use energies,       only:totmom,angtot,etot,mdust,mtot,hdivBonB_ave,hdivBonB_max,np_e_eq_0,np_cs_eq_0
+ use energies,       only:totmom,angtot,etot,ekin,mdust,mtot,hdivBonB_ave,hdivBonB_max,np_e_eq_0,np_cs_eq_0
  use evwrite,        only:write_evfile
  use externalforces, only:iext_spiral
  use options,        only:write_files,iexternalforce
@@ -214,7 +216,7 @@ subroutine write_ev_files(ntot,time,dt,nskip,nskipped,nskipped_sink,at_dump_time
     nskipped = 0
     call get_timings(t1,tcpu1)
     call write_evfile(time,dt) ! the write_files option is checked inside the routine
-    call check_conservation_errors(totmom,angtot,etot,mdust,mtot,hdivBonB_ave,&
+    call check_conservation_errors(totmom,angtot,etot,ekin,mdust,mtot,hdivBonB_ave,&
                                    hdivBonB_max,np_e_eq_0,np_cs_eq_0)
 
     !--write with the same ev file frequency also mass flux and binary position
@@ -478,7 +480,7 @@ end subroutine print_task_table
 !+
 !----------------------------------------------------------------
 subroutine print_timinginfo(iprint,nsteps,nsteplast)
- use io,     only:formatreal
+ use io,     only:formatreal,nprocs
  use timing, only:timer,timers,print_timer,itimer_fromstart,itimer_lastdump,&
                   itimer_step,itimer_balance,itimer_dens,&
                   itimer_force,itimer_ev,itimer_io,ntimers
@@ -489,21 +491,26 @@ subroutine print_timinginfo(iprint,nsteps,nsteplast)
  integer                  :: itimer
 
  write(string,"(i12)") nsteps
- call formatreal(real(timers(itimer_fromstart)%wall),string1)
- call formatreal(real(timers(itimer_fromstart)%cpu),string2)
- call formatreal(real(timers(itimer_fromstart)%cpu/(timers(itimer_fromstart)%wall+epsilon(0._4))),string3)
+ string1 = formatreal(timers(itimer_fromstart)%wall)
+ string2 = formatreal(timers(itimer_fromstart)%cpu)
+ string3 = formatreal(timers(itimer_fromstart)%cpu/(timers(itimer_fromstart)%wall+epsilon(0._4)))
  write(iprint,"(1x,'Since code start: ',a,' timesteps, wall: ',a,'s cpu: ',a,'s cpu/wall: ',a)") &
        trim(adjustl(string)),trim(string1),trim(string2),trim(string3)
 
  write(string,"(i12)") nsteps-nsteplast
- call formatreal(real(timers(itimer_lastdump)%wall),string1)
- call formatreal(real(timers(itimer_lastdump)%cpu),string2)
- call formatreal(real(timers(itimer_lastdump)%cpu/(timers(itimer_lastdump)%wall+epsilon(0._4))),string3)
+ string1 = formatreal(timers(itimer_lastdump)%wall)
+ string2 = formatreal(timers(itimer_lastdump)%cpu)
+ string3 = formatreal(timers(itimer_lastdump)%cpu/(timers(itimer_lastdump)%wall+epsilon(0._4)))
  write(iprint,"(1x,'Since last dump : ',a,' timesteps, wall: ',a,'s cpu: ',a,'s cpu/wall: ',a)") &
        trim(adjustl(string)),trim(string1),trim(string2),trim(string3)
 
  time_fullstep = timers(itimer_lastdump)%wall + timers(itimer_ev)%wall + timers(itimer_io)%wall
- write(iprint,"(/,25x,a)") '  wall         cpu  cpu/wall  load bal      frac'
+ ! load balance is between MPI tasks, so only shown when running with MPI
+ if (nprocs > 1) then
+    write(iprint,"(/,25x,a)") '  wall         cpu  cpu/wall  load bal      frac'
+ else
+    write(iprint,"(/,25x,a)") '  wall         cpu  cpu/wall      frac'
+ endif
 
 ! skip the first 2 timers
 ! 1: from start
@@ -520,5 +527,43 @@ subroutine print_timinginfo(iprint,nsteps,nsteplast)
  endif
 
 end subroutine print_timinginfo
+
+!----------------------------------------------------------------
+!+
+!  inject particles: winds from sink particles, then particles from
+!  the injection module (if any), and set the timestep bins of the
+!  new particles. Winds go first because deleting dead particles
+!  resets npart_old
+!+
+!----------------------------------------------------------------
+subroutine inject_particles_and_winds(time,dtlast,dtmax,dt,dtinject)
+ use dim,          only:inject_parts
+ use part,         only:npart,npartoftype,xyzh,vxyzu,rho,xyzmh_ptmass,vxyz_ptmass,use_winds
+ use inject,       only:inject_particles
+ use ptmass_wind,  only:inject_winds
+ use partinject,   only:update_injected_particles
+ use timestep_ind, only:istepfrac,nbinmax
+ real, intent(in)    :: time,dtlast,dtmax
+ real, intent(inout) :: dt
+ real, intent(out)   :: dtinject
+ integer :: npart_old,npart_old_inject
+ real    :: dtinject_parts
+
+ dtinject = huge(dtinject)
+ npart_old = npart
+ if (use_winds) call inject_winds(time,dtlast,xyzh,vxyzu,xyzmh_ptmass,vxyz_ptmass,&
+                                  npart,npart_old,npartoftype,dtinject)
+ if (inject_parts) then
+    ! the injector may reset its own count of old particles: keep the count
+    ! from before the winds, so that the wind particles are also updated below
+    npart_old_inject = npart
+    call inject_particles(time,dtlast,xyzh,vxyzu,rho,xyzmh_ptmass,vxyz_ptmass,&
+                          npart,npart_old_inject,npartoftype,dtinject_parts)
+    npart_old = min(npart_old,npart_old_inject)
+    dtinject = min(dtinject,dtinject_parts)
+ endif
+ call update_injected_particles(npart_old,npart,istepfrac,nbinmax,time,dtmax,dt,dtinject)
+
+end subroutine inject_particles_and_winds
 
 end module evolve_utils
