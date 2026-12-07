@@ -297,10 +297,10 @@ recursive subroutine write_fulldump(t,dumpfile,ntotal,iorder,sphNG)
           call write_array(1,abundance,abundance_label,krome_nmols,npart,k,ipass,idump,nums,nerr)
           call write_array(1,T_gas_cool,'temp',npart,k,ipass,idump,nums,nerr)
        endif
-       if (update_muGamma .or. use_krome) then
-          call write_array(1,eos_vars(imu,:),eos_vars_label(imu),npart,k,ipass,idump,nums,nerr)
-          call write_array(1,eos_vars(igamma,:),eos_vars_label(igamma),npart,k,ipass,idump,nums,nerr)
-       endif
+       !if (update_muGamma .or. use_krome) then
+       !   call write_array(1,eos_vars(imu,:),eos_vars_label(imu),npart,k,ipass,idump,nums,nerr)
+       !   call write_array(1,eos_vars(igamma,:),eos_vars_label(igamma),npart,k,ipass,idump,nums,nerr)
+       !endif
        if (do_nucleation) call write_array(1,nucleation,nucleation_label,n_nucleation,npart,k,ipass,idump,nums,nerr)
        if (do_condensation) call write_array(1,condensation,condensation_label,n_condensation,npart,k,ipass,idump,nums,nerr)
        if (itau_alloc == 1) call write_array(1,tau,'tau',npart,k,ipass,idump,nums,nerr)

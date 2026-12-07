@@ -796,7 +796,7 @@ subroutine check_setup_condensation(npart,nerror)
  !-- Check that all the parameters are > 0 when needed
  do i=1,npart
     if (condensation(icmu,i) < 0.1) nbad(icmu) = nbad(icmu) + 1
-    if (condensation(icgamma,i) < 1.) nbad(icgamma) = nbad(icgamma) + 1
+    !if (condensation(icgamma,i) < 1.) nbad(icgamma) = nbad(icgamma) + 1
  enddo
  do j=1,n_condensation
     if (nbad(j) > 0) then

@@ -146,6 +146,7 @@ end subroutine explicit_cooling
 subroutine implicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa, Xlocal, Zlocal)
  use, intrinsic :: ieee_arithmetic, only:ieee_is_nan
  use eos, only:ieos,get_u_from_rhoT
+ use io,  only:warning
  real, intent(in)  :: ui, Tgas, rho, dt, mu, gamma
  real, intent(in)  :: Tdust, K2, kappa, Xlocal, Zlocal
  real, intent(out) :: dudt
@@ -154,6 +155,7 @@ subroutine implicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa
  integer, parameter :: iter_max = 50
  real               :: u,Q,dlnQ_dlnT,T,Tlo,Thi,Tnew,f,du_dT,df_dT,T_last,u_last
  integer            :: iter
+ logical            :: converged
 
  call calc_cooling_rate(Q,dlnQ_dlnT, rho, Tgas, Tdust, mu, gamma, K2, kappa)
  !cooling negligible, return
@@ -178,11 +180,13 @@ subroutine implicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa
  T_last = Tgas
  u_last = ui
 
+ converged = .false.
  do iter=1,iter_max
     u = get_u_from_rhoT(rho,T,mu,ieos,gamma,Xlocal,Zlocal)
     call calc_cooling_rate(Q,dlnQ_dlnT, rho, T, Tdust, mu, gamma, K2, kappa)
     f = u - ui - Q*dt
-    if (abs(f) < tol*u) exit
+    converged = (abs(f) < tol*u)
+    if (converged) exit
 
     !shrink the interval containing the root
     if (f > 0.) then

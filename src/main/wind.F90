@@ -843,7 +843,6 @@ end subroutine get_initial_radius
 !-----------------------------------------------------------------------
 subroutine get_initial_tau_lucy(params,time_end,tau_lucy_init)
  !all quantities in cgs
- use physcon, only:steboltz,pi
  use io,      only:iverbose
  real, parameter :: step_factor = 1.1
  real,              intent(in)  :: time_end
@@ -1048,7 +1047,7 @@ subroutine save_windprofile (params,rout,rfill,tend,tcross,tfill,filename,isink)
  real :: r_incr,v_incr,T_incr,mu_incr,gamma_incr,r_base,v_base,T_base,mu_base,gamma_base,&
          eps,time_base,time_incr,r_bound
  logical :: supersonic
- real, allocatable :: trvurho_temp(:,:)
+ real, allocatable :: trvurho_tmp(:,:)
  real, allocatable :: dust_tmp(:,:)
  type(wind_state) :: state
  integer :: iter,itermax,nwrite,writeline
@@ -1110,11 +1109,11 @@ subroutine save_windprofile (params,rout,rfill,tend,tcross,tfill,filename,isink)
     gamma_incr = state%gamma
 
     if (      ( abs((r_incr     -r_base)      /r_base)      > eps ) &
-            .or. ( abs((v_incr     -v_base)      /v_base)      > eps ) &
-            .or. ( abs((T_incr     -T_base)      /T_base)      > eps ) &
-            .or. ( abs((gamma_incr -gamma_base)  /gamma_base)  > eps ) &
-            .or. ( abs((time_incr  -time_base)   /time_base)   > 100.*eps ) &
-            .or. ( abs((mu_incr    -mu_base)     /mu_base)     > eps ) ) then
+         .or. ( abs((v_incr     -v_base)      /v_base)      > eps ) &
+         .or. ( abs((T_incr     -T_base)      /T_base)      > eps ) &
+         .or. ( abs((gamma_incr -gamma_base)  /gamma_base)  > eps ) &
+         .or. ( abs((time_incr  -time_base)   /time_base)   > 100.*eps ) &
+         .or. ( abs((mu_incr    -mu_base)     /mu_base)     > eps ) ) then
 
        writeline = writeline + 1
        if (write_files) call filewrite_state(iu,nwrite,state)
