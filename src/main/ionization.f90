@@ -63,7 +63,7 @@ elemental function rapid_dtanh(x)
 
  x2 = x*x
  if (abs(x) >= tanh_edge) then
-    rapid_dtanh = dtanh_c/x2
+    rapid_dtanh = 0.  ! consistent with rapid_tanh = +/-1 beyond the edge
  else
     a = (((x2-21.)*x2+420.)*x2-6615.)*x2+59535.
     b = (x2+28.)*x2+63.
