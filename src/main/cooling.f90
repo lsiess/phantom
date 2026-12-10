@@ -69,7 +69,8 @@ subroutine init_cooling(id,master,iprint,ierr)
  use cooling_ism,       only:init_cooling_ism,abund_default
  use cooling_koyamainutsuka, only:init_cooling_KI02
  use cooling_HIIR,      only:init_cooling_HIIR
- use cooling_solver,         only:init_cooling_solver
+ use cooling_solver,    only:init_cooling_solver
+ use cooling_AGBwinds,  only:init_cooling_AGB
  use cooling_radapprox, only:init_star
  use viscosity,         only:irealvisc
  use dim,               only:h2chemistry,store_dust_temperature
@@ -167,13 +168,14 @@ end subroutine apply_ufloor
 !
 !-----------------------------------------------------------------------
 
-subroutine energ_cooling(xi,yi,zi,ui,rho,dt,divv,dudt,Tdust_in,mu_in,gamma_in,K2_in,kappa_in,abund_in,duhydro,&
-                        ipart,X_local,Z_local)
+subroutine energ_cooling(xi,yi,zi,ui,rho,dt,divv,dudt,Tdust_in,mu_in,gamma_in,&
+                         dust_prop,abund_in,duhydro,ipart,X_local,Z_local)
  use io,      only:fatal
- use dim,     only:nabundances
+ use dim,     only:nabundances,do_nucleation,do_condensation
  use eos,     only:gmw,gamma,ieos,get_temperature_from_u,X_in,Z_in,use_var_comp
  use chem,    only:get_extra_abundances
  use cooling_ism,            only:nabn,energ_cooling_ism,abund_default,abundc,abunde,abundo,abundsi
+ use cooling_AGBwinds,       only:energ_cooling_AGB
  use cooling_gammie,         only:cooling_Gammie_explicit
  use cooling_gammie_PL,      only:cooling_Gammie_PL_explicit
  use cooling_solver,         only:energ_cooling_solver
@@ -181,27 +183,29 @@ subroutine energ_cooling(xi,yi,zi,ui,rho,dt,divv,dudt,Tdust_in,mu_in,gamma_in,K2
                                   cooling_KoyamaInutsuka_implicit
  use cooling_radapprox,      only:radcool_update_du
  use cooling_HIIR,           only:relax_HIIR
- use part,                   only:xyzh
+ use part,                   only:xyzh,idkappa,ickappa
 
- real(kind=4), intent(in)  :: divv               ! in code units
- real,         intent(in)  :: xi,yi,zi,ui,rho,dt                      ! in code units
- real,         intent(out) :: dudt                                ! in code units
- real,         intent(in), optional :: Tdust_in,mu_in,gamma_in,K2_in,kappa_in   ! in cgs
+ real(kind=4), intent(in)  :: divv                 ! in code units
+ real,         intent(in)  :: xi,yi,zi,ui,rho,dt   ! in code units
+ real,         intent(out) :: dudt                 ! in code units
+ real,         intent(in), optional :: Tdust_in,mu_in,gamma_in   ! in cgs
+ real,         intent(in), optional :: dust_prop(:)
  real,         intent(in), optional :: abund_in(nabn),duhydro
  integer,      intent(in), optional :: ipart
  real,         intent(in), optional :: X_local,Z_local  ! composition of this particle, if variable
- real                       :: mui,gammai,Tgas,Tdust,K2,kappa,Xlocal,Zlocal
+ real :: mui,gammai,Tgas,Tdust,kappa,Xlocal,Zlocal
  real :: abundi(nabn)
 
  dudt   = 0.
  mui    = gmw
  gammai = gamma
  kappa  = 0.
- K2     = 0.
  if (present(gamma_in)) gammai = gamma_in
- if (present(mu_in))    mui        = mu_in
- if (present(K2_in))    K2        = K2_in
- if (present(kappa_in)) kappa     = kappa_in
+ if (present(mu_in))    mui    = mu_in
+ if (present(dust_prop)) then
+    if (do_nucleation)   kappa = dust_prop(idkappa)
+    if (do_condensation) kappa = dust_prop(ickappa)
+ endif
  if (gammai < 1.) call fatal('energ_cooling','gamma < 1')
  if (present(abund_in)) then
     abundi = abund_in
@@ -236,7 +240,7 @@ subroutine energ_cooling(xi,yi,zi,ui,rho,dt,divv,dudt,Tdust_in,mu_in,gamma_in,K2
  case (10)
     call relax_HIIR(ui,xyzh(4,ipart),mui,gammai,dt,dudt)
  case default
-    call energ_cooling_solver(ui,Tgas,dudt,rho,dt,mui,gammai,Tdust,K2,kappa,Xlocal,Zlocal)
+    call energ_cooling_solver(ui,Tgas,dudt,rho,dt,mui,gammai,Tdust,kappa,divv,Xlocal,Zlocal,dust_prop)
  end select
 
 end subroutine energ_cooling

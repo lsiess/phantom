@@ -47,7 +47,7 @@ module chemistry_moments
        2.34924d+05, -2.60546d+05, 6.29047d+01, 2.75378d-04, -3.64630d-08, & !Si2C
        9.83348d+05, -3.16438d+05, 1.13885d+02, 2.90172d-04, -2.37569d-08, & !SiH4
        2.24963d+05, -1.03636d+05, 2.85814d+01, 1.77872d-04, -8.41752d-09, & !S2
-       3.65656d+05, -8.77172d-04, 2.41557d+01, 3.40917d-04, -2.09217d-08, & !HS
+       3.65656d+05, -8.77172d+04, 2.41557d+01, 3.40917d-04, -2.09217d-08, & !HS
        7.41911d+05, -1.81063d+05, 5.35114d+01, 4.94594d-04, -3.39231d-08, & !H2S
        1.44507d+05, -1.49916d+05, 2.87381d+01, 3.96186d-04, -2.18002d-08, & !SiS
        2.45408d+05, -7.17752d+04, 2.29449d+01, 4.52999d-04, -2.69915d-08, & !SiH
@@ -67,35 +67,53 @@ contains
 !  Compute carbon chemical equilibrum abundance in the gas phase
 !
 !---------------------------------------------------------------
-subroutine chemical_equilibrium_light(rho_cgs, T, epsC, pC, pC2, pC2H, pC2H2, mu, gamma,&
-     nH, nH2, nHe, nCO, nH2O, nOH)
+subroutine chemical_equilibrium_light(rho_cgs,T,epsC,pC,pC2,pC2H,pC2H2,mu,gamma,abundi)
 ! all quantities are in cgs
   use physcon, only:patm,mass_proton_cgs,kboltz
   use dust_formation, only:calc_muGamma,eps
+  use dust_formation, only:icoolH,icoolC,icoolC2,icoolC2H2,icoolO,icoolSi,icoolSiO,&
+       icoolH2,icoolC2H,icoolCH4,icoolCO,icoolS,icoolN,icoolTi,icoolH2O,icoolOH,icoolHe,Tmol
  real, intent(in)    :: rho_cgs, epsC
  real, intent(inout) :: T, mu, gamma
  real, intent(out)   :: pC, pC2, pC2H, pC2H2
- real, intent(out), optional :: nH, nH2, nHe, nCO, nH2O, nOH
+ real, intent(out), optional :: abundi(:)
  real    :: pH_tot, Kd(nMolecules+1), err, a, b, c, d
  real    :: pH, pCO, pO, pSi, pS, pTi, pN, pH2
  real    :: pC_old, pO_old, pSi_old, pS_old, pTi_old, cst
  integer :: i, nit
 
- !compute pH_tot, pH, pH2 and update mu and gamma if ieos = 5
+ ! Freeze chemistry at Tmol, as reactions are too slow below this temperature.
+ ! This must be done before calc_muGamma so that the partial pressures, the
+ ! dissociation constants and the conversion to number densities all use Tmol
+ !CLS WARNING ---- DO WE REALLY WANT TO CHANGE THE TEMPERATURE ?
+ if (T < Tmol) T = Tmol
+
+ !compute pH_tot, pH, pH2 and update [mu, gamma and T]  if ieos = 5
  call calc_muGamma(rho_cgs, T, mu, gamma, pH_tot, pH, pH2)
- if (present(nH)) cst = patm/kboltz*T
+ if (present(abundi)) cst = patm/(kboltz*T)
  if (T > 1.d4) then
     pC    = eps(iC)*pH_tot
     pC2   = 0.
     pC2H  = 0.
     pC2H2 = 0.
-    if (present(nH)) then !for analysis
-       nH   = pH_tot*cst
-       nH2  = 1.d-50
-       nHe  = eps(ihe)*pH_tot*cst
-       nCO  = 1.d-50
-       nH2O = 1.d-50
-       nOH  = 1.d-50
+    if (present(abundi)) then !for analysis
+       abundi(icoolC)    = pC * cst
+       abundi(icoolC2)   = 0.
+       abundi(icoolC2H)  = 0.
+       abundi(icoolC2H2) = 0.
+       abundi(icoolH)   = pH_tot  *cst
+       abundi(icoolH2)  = 1.d-50
+       abundi(icoolHe)  = eps(ihe)*pH_tot* cst
+       abundi(icoolCO)  = 1.d-50
+       abundi(icoolH2O) = 1.d-50
+       abundi(icoolOH)  = 1.d-50
+       abundi(icoolO)   = eps(iOx)*pH_tot* cst
+       abundi(icoolSi)  = eps(iSi)*pH_tot* cst
+       abundi(icoolSiO) = 1.d-50
+       abundi(icoolCH4) = 1.d-50
+       abundi(icoolS)   = eps(iS)*pH_tot*  cst
+       abundi(icoolTi)  = eps(iTi)*pH_tot* cst
+       abundi(icoolN)   = eps(iN)*pH_tot*  cst
     endif
     return
  endif
@@ -166,24 +184,29 @@ subroutine chemical_equilibrium_light(rho_cgs, T, epsC, pC, pC2, pC2H, pC2H2, mu
  pC2H  = Kd(iC2H)*pC**2*pH
  pC2H2 = Kd(iC2H2)*pC**2*pH**2
 
+ ! number densities, computed from the partial pressures in atm
+ if (present(abundi)) then
+    abundi(icoolH)   = pH               *cst
+    abundi(icoolH2)  = pH2              *cst
+    abundi(icoolHe)  = eps(ihe)*pH_tot  *cst
+    abundi(icoolCO)  = Kd(iCO)*pC*pO    *cst
+    abundi(icoolH2O) = Kd(iH2O)*pH**2*pO*cst
+    abundi(icoolOH)  = Kd(iOH) *pH*pO   *cst
+    abundi(icoolO)   = pO               *cst
+    abundi(icoolSi)  = pSi              *cst
+    abundi(icoolC2)  = pC2              *cst
+    abundi(icoolC)   = pC               *cst
+    abundi(icoolC2H2) = pC2H2           *cst
+    abundi(icoolC2H) = pC2H             *cst
+    abundi(icoolSiO) = Kd(iSiO)*pO*pSi  *cst
+    abundi(icoolCH4) = Kd(iCH4)*pC*pH**4*cst
+ endif
+
 ! Convert partial pressures from atm to cgs
  pC    = pC*patm
  pC2   = pC2*patm
  pC2H  = pC2H*patm
  pC2H2 = pC2H2*patm
- if (present(nH)) then
-    if (T < 450.) then
-       nH2 = cst*pH_tot/2.
-       nH  = 1.d-99
-    else
-       nH   = cst*pH
-       nH2  = cst*Kd(iH2)*pH**2
-    endif
-    nHe  = cst*eps(ihe)*pH_tot
-    nCO  = cst*Kd(iCO) *pC*pO
-    nH2O = cst*Kd(iH2O)*pH**2*pO
-    nOH  = cst*Kd(iOH) *pH*pO
- endif
 end subroutine chemical_equilibrium_light
 
 !-------------------------------------------------------------------------

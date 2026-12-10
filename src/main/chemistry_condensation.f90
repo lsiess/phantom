@@ -127,7 +127,7 @@ contains
 !  driver to solve the chemical network
 !+
 !-----------------------------------------------------------------------
-subroutine network(T,rho_cgs,mu,gamma,wind_CO_ratio,pH_tot,fol,fpy,fqu,fir,fsc,fcarb,abundance,pressure_cgs)
+subroutine network(T,rho_cgs,mu,gamma,wind_CO_ratio,fol,fpy,fqu,fir,fsc,fcarb,pH_tot,abundance,pressure_cgs)
 ! all pressures are in bar
  use physcon, only:patm,kboltz
  use dust_formation, only:calc_muGamma,eps

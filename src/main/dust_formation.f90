@@ -36,6 +36,7 @@ module dust_formation
 !
  real, public :: kappa_gas   = 2.d-4
  real, public :: wind_CO_ratio = 2.
+ real, parameter, public :: Tmol = 800.
  real, parameter, public :: a_init_dust = 1.0d-7 !cgs units 1nm
 
 !number of elements considered in the chemical networks
@@ -44,6 +45,10 @@ module dust_formation
  real, public :: Aw(nElements) = [1.0079, 4.0026, 12.011, 15.9994, 14.0067, 20.17, 28.0855, 32.06, 55.847, 47.867, 24.305]
 ! Indices for initial elemental composition
  integer, parameter, public :: iH=1, iHe=2, iC=3, iOx=4, iN=5, iNe=6, iSi=7, iS=8, iFe=9, iTi=10, iMg=11
+! Indices for AGB cooling --- might go into cooling_AGB ?
+ integer, parameter, public :: icoolH=1, icoolC=2, icoolO=3, icoolSi=4, icoolH2=5, icoolCO=6, &
+                    icoolH2O=7, icoolOH=8, icoolC2=9, icoolC2H=10, icoolC2H2=11, &
+                    icoolHe=12, icoolSiO=13, icoolCH4=14, icoolS=15, icoolTi=16, icoolN=17
 
  private
 

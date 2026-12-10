@@ -37,9 +37,13 @@ module cooling_functions
            heat_dust_photovoltaic_hard, &
            piecewise_law, cooling_high_temp, &
            cooling_Bowen_relaxation, &
+           AGB_cooling, &
            cooling_dust_collision, &
            cooling_radiative_relaxation, &
-           testing_cooling_functions
+           testing_cooling_functions, &
+           rad_temp, radiative_heating, &
+           rotational_CO_cooling_C, rotational_CO_cooling_WJ, &
+           rotational_CO_cooling_McKee
 
  private
  real, parameter  :: xH = 0.7, xHe = 0.28 !assumed H and He mass fractions
@@ -65,10 +69,10 @@ subroutine piecewise_law(T, T0, rho_cgs, ndens, Q, dlnQ)
     !dlnT = (T-T0)/(T0/100.)
     Q = -lambda_shock_cgs*ndens**2/rho_cgs*(T-T0)/T0
     !fac = 2./(1.d0 + exp(dlnT))
-    dlnQ = 1./(T-T0+epsilon(0.))
+    dlnQ = T/(T-T0+epsilon(0.))
  elseif (T >= Tmid .and. T <= T1) then
     Q = -lambda_shock_cgs*ndens**2/rho_cgs*(T1-T)/T0
-    dlnQ = -1./(T1-T+epsilon(0.))
+    dlnQ = -T/(T1-T+epsilon(0.))
  else
     Q    = 0.
     dlnQ = 0.
@@ -93,6 +97,143 @@ subroutine cooling_Bowen_relaxation(T, Tdust, rho_cgs, mu, gamma, Q_cgs, dlnQ_dl
  dlnQ_dlnT = -T/(Tdust-T+1.d-10)
 
 end subroutine cooling_Bowen_relaxation
+
+!-----------------------------------------------------------------------
+!+
+!  AGB Cooling
+!+
+!-----------------------------------------------------------------------
+subroutine AGB_cooling(T,Tdust,rho_cgs,mu,gamma,Q_cgs,dlnQ_cgs,divv,dust_prop,abundi_in)
+
+ use dim,              only:nabn_AGB
+ use cooling_AGBwinds, only:energ_cooling_AGB
+ use dust_formation,   only:mass_per_H, icoolTi, icoolH, icoolHe, Tmol
+ use units,            only:unit_density
+ real, intent(in)               :: mu, gamma
+ real, intent(in)               :: rho_cgs, T, Tdust
+ real(kind=4), intent(in)       :: divv
+ real, intent(in), optional     :: dust_prop(:)
+ real, intent(inout), optional  :: abundi_in(:)
+ real, intent(out)              :: Q_cgs, dlnQ_cgs
+
+ real :: abundi(nabn_AGB)
+ real :: dudti, ndens_H, rhoi
+ real :: Tp, Tm, delta, dQdT, Qp, Qm
+ real :: mui, gammai, T_chem, T_cool
+ real :: Q_H_ion, Q_He_ion
+
+ mui    = mu
+ gammai = gamma
+ T_chem = T
+
+ if (present(abundi_in)) then
+    abundi = abundi_in
+ else
+    abundi = 0.0
+ end if
+
+ ! compute chemical equilibrium abundances, unless flagged to skip
+ ! (flag set in cooling_solver after first iteration of implicit loop)
+ ! this call may modify T_chem, mui and gammai
+ if (abundi(icoolTi) < 0.0) then
+ elseif (present(dust_prop)) then
+    call get_gas_abundances(rho_cgs,T_chem,mui,gammai,dust_prop,abundi)
+ end if
+
+ ndens_H = rho_cgs / mass_per_H
+ abundi  = abundi / ndens_H
+ rhoi    = rho_cgs / unit_density
+
+ ! temperature used for cooling: the chemistry-adjusted one above Tmol,
+ ! the original input temperature otherwise
+ if (T > Tmol) then
+    T_cool = T_chem
+ else
+    T_cool = T
+ end if
+
+ call energ_cooling_AGB(T_cool,Tdust,rhoi,divv,mui,abundi,dudti)
+
+ ! numerical derivative of the cooling rate, only needed for icool_method == 2
+ dlnQ_cgs = 0.0
+ if (abs(dudti) > tiny(0.)) then
+    delta = 1.e-6 * T_cool  ! perturbation
+    Tp    = T_cool + delta
+    Tm    = max(T_cool - delta, 1.0)  ! prevent T < 0
+    call energ_cooling_AGB(Tp,Tdust,rhoi,divv,mui,abundi,Qp)
+    call energ_cooling_AGB(Tm,Tdust,rhoi,divv,mui,abundi,Qm)
+    dQdT     = (Qp - Qm) / (Tp - Tm)
+    dlnQ_cgs = dQdT * T_cool / dudti
+ end if
+
+! Include H2 recombination heating
+!  Q_H2_recomb = heat_H2_recombination(T_cool,rho_cgs,mu,abundi(icoolH)*ndens_H,abundi(icoolH2)*ndens_H,Tdust)
+
+! Include H ionisation
+ Q_H_ion = cool_H_ionisation(T_cool,rho_cgs,mu,abundi(icoolH)*ndens_H,abundi(icoolHe)*ndens_H)
+
+! Include He ionisation
+ Q_He_ion = cool_He_ionisation(T_cool,rho_cgs,mu,abundi(icoolH)*ndens_H,abundi(icoolHe)*ndens_H)
+
+ Q_cgs = dudti !+ &
+         ! Q_H2_recomb / rho_cgs - &
+         ! Q_H_ion / rho_cgs - &
+         ! Q_He_ion / rho_cgs
+
+! Return the updated abundances
+ if (present(abundi_in)) abundi_in = abundi * ndens_H
+
+end subroutine AGB_cooling
+!-----------------------------------------------------------------------
+!+
+!  Gas-phase number densities (cgs) of the species used by the AGB cooling,
+!  from the chemistry of the dust model in use: the carbon chemistry of the
+!  moment method (nucleation) or the full network of the condensation model.
+!  Below Tmol the chemistry is frozen at Tmol, and T is returned as Tmol.
+!+
+!-----------------------------------------------------------------------
+subroutine get_gas_abundances(rho_cgs,T,mu,gamma,dust_prop,abundi)
+ use dim,                    only:do_nucleation,do_condensation
+ use part,                   only:idK3,ifol,ifqu,ifpy,ifir,ifsc,ifcarb
+ use dust_formation,         only:eps,iC,wind_CO_ratio,Tmol,icoolH,icoolC,icoolO,icoolSi,icoolH2,&
+                                  icoolCO,icoolH2O,icoolOH,icoolC2,icoolC2H,icoolC2H2,icoolHe,&
+                                  icoolSiO,icoolCH4,icoolS,icoolTi,icoolN
+ use chemistry_moments,      only:chemical_equilibrium_light
+ use chemistry_condensation, only:network,ncols,iH2,iOH,iH2O,iCO,iCH4,iC2H,iC2H2,iSiO,iC2,&
+                                  iaH,iaHe,iaC,iaO,iaN,iaSi,iaS,iaTi
+ real, intent(in)    :: rho_cgs,dust_prop(:)
+ real, intent(inout) :: T,mu,gamma
+ real, intent(out)   :: abundi(:)
+ real :: pC,pC2,pC2H,pC2H2,pH_tot,rho,abundance(ncols)
+
+ abundi = 0.
+ if (do_nucleation) then
+    call chemical_equilibrium_light(rho_cgs,T,eps(iC)-dust_prop(idK3),pC,pC2,pC2H,pC2H2,mu,gamma,abundi)
+ elseif (do_condensation) then
+    T   = max(T,Tmol)
+    rho = rho_cgs
+    call network(T,rho,mu,gamma,wind_CO_ratio,dust_prop(ifol),dust_prop(ifpy),dust_prop(ifqu),&
+                 dust_prop(ifir),dust_prop(ifsc),dust_prop(ifcarb),pH_tot,abundance)
+    abundi(icoolH)    = abundance(iaH)
+    abundi(icoolC)    = abundance(iaC)
+    abundi(icoolO)    = abundance(iaO)
+    abundi(icoolSi)   = abundance(iaSi)
+    abundi(icoolH2)   = abundance(iH2)
+    abundi(icoolCO)   = abundance(iCO)
+    abundi(icoolH2O)  = abundance(iH2O)
+    abundi(icoolOH)   = abundance(iOH)
+    abundi(icoolC2)   = abundance(iC2)
+    abundi(icoolC2H)  = abundance(iC2H)
+    abundi(icoolC2H2) = abundance(iC2H2)
+    abundi(icoolHe)   = abundance(iaHe)
+    abundi(icoolSiO)  = abundance(iSiO)
+    abundi(icoolCH4)  = abundance(iCH4)
+    abundi(icoolS)    = abundance(iaS)
+    abundi(icoolTi)   = abundance(iaTi)
+    abundi(icoolN)    = abundance(iaN)
+ endif
+
+end subroutine get_gas_abundances
 
 !-----------------------------------------------------------------------
 !+
@@ -159,7 +300,7 @@ subroutine cooling_neutral_hydrogen(T, rho_cgs, Q_cgs, dlnQ_dlnT)
     ne = min(calc_eps_e(T),1.)*nH
     !the term 1/(1+sqrt(T)) comes from Cen (1992, ApjS, 78, 341)
     Q_cgs  = -f*7.3d-19*ne*nH*exp(-118400./T)/rho_cgs/(1.+sqrt(T/1.d5))
-    dlnQ_dlnT = -118400./T+log(nH*calc_eps_e(1.001*T)/ne)/log(1.001) &
+    dlnQ_dlnT = 118400./T+log(nH*calc_eps_e(1.001*T)/ne)/log(1.001) &
          - 0.5*sqrt(T/1.d5)/(1.+sqrt(T/1.d5))
  else
     Q_cgs = 0.
@@ -200,6 +341,100 @@ subroutine cooling_high_temp(T, rho_cgs, Q_cgs, dlnQ_dlnT)
 
 end subroutine cooling_high_temp
 
+
+!-------------------------------------------------------------------------
+!+
+!  CO rotational cooling using the fit of Ceulemans et al. (1996)
+!+
+!-------------------------------------------------------------------------
+subroutine rotational_CO_cooling_C(T, rho_cgs, CO_ab, div_v, Q_CO, dlnQ_dlnT)
+    use dust_formation, only:mass_per_H
+   real, intent(in)  :: T, rho_cgs, CO_ab, div_v
+    real, intent(out) :: Q_CO, dlnQ_dlnT
+
+    real, parameter :: a = -1.74249389d1
+    real, dimension(3), parameter :: b = [1.08678135, -6.83716540d-2, 3.08211028d-2]
+    real, dimension(4), parameter :: c = [-6.13253761, 1.01649680, -5.32517202d-2, 9.04689294d-4]
+    real, parameter :: d = 9.61193214d-1
+    real, dimension(2), parameter :: e = [2.23296121d-1, -6.30372565d-3]
+    real :: nH2, nCO
+
+    real :: b_terms, c_terms, d_terms, e_terms
+
+    nH2 = rho_cgs / mass_per_H * 0.5 * 1e6 ! Assuming H2 is the dominant species, converting to SI units
+    nCO = rho_cgs / mass_per_H * CO_ab * 1e6
+
+    b_terms = b(1)*log10(T) + b(2)*log10(T)**2 + b(3)*log10(T)**3
+    c_terms = c(1)*log10(nH2) + c(2)*log10(nH2)**2 + c(3)*log10(nH2)**3 + c(4)*log10(nH2)**4
+    d_terms = d*log10(CO_ab)
+    e_terms = e(1)*log10(nCO/abs(div_v)) + e(2)*log10(nCO/abs(div_v))**2
+
+    Q_CO = -10.**(a + b_terms + c_terms + d_terms + e_terms) * 1.d1 ! Convert from SI to cgs units (erg/s)
+    dlnQ_dlnT = 0.0  ! For now
+
+end subroutine rotational_CO_cooling_C
+
+
+!-------------------------------------------------------------------------
+!+
+!  CO rotational cooling using the fit of Whitworth & Jaffa (2018)
+!+
+!-------------------------------------------------------------------------
+subroutine rotational_CO_cooling_WJ(T, rho_cgs, CO_ab, div_v_cgs, Q_CO, dlnQ_dlnT)
+    use dust_formation, only:mass_per_H
+    real, intent(in)  :: T, rho_cgs, CO_ab, div_v_cgs
+    real, intent(out) :: Q_CO, dlnQ_dlnT
+
+    real :: nH2, nCO
+    real :: Lambda_TOT
+    real, parameter :: KM_S_PC_TO_S = 1.0d5 / 3.0856775814913673d18  ! 1 km/s/pc in s^-1 (cgs)
+    real :: div_v_kms_pc, Lambda_LO_per_nCO, Lambda_HI_per_nCO, beta, Lambda_TOT_per_nCO
+
+    nH2 = rho_cgs / mass_per_H * 0.5  ! Assuming H2 is the dominant species
+    nCO = rho_cgs / mass_per_H * CO_ab
+
+    div_v_kms_pc = abs(div_v_cgs) / KM_S_PC_TO_S  ! convert s^-1 -> km/s/pc
+
+    Lambda_LO_per_nCO = 2.16d-27 * nH2 * T**1.5
+    Lambda_HI_per_nCO = 2.21d-28 / (CO_ab / div_v_kms_pc) / nH2 * T**4
+
+    beta = 1.23 * nH2**0.0533 * T**0.164
+    Lambda_TOT_per_nCO = (Lambda_LO_per_nCO**(-1.0 / beta)    &
+                         + Lambda_HI_per_nCO**(-1.0 / beta))**(-beta)
+
+    Lambda_TOT = Lambda_TOT_per_nCO * nCO
+
+    Q_CO = -Lambda_TOT/rho_cgs  ! Cooling rate is negative, return in cgs
+    dlnQ_dlnT = 0.0  ! For now
+
+end subroutine rotational_CO_cooling_WJ
+
+!-----------------------------------------------------------------------
+!+
+! CO rotational cooling using the analytical expression from
+! McKee et al. (1982), Eq. 5.5
+!+
+!-----------------------------------------------------------------------
+subroutine rotational_CO_cooling_McKee(T, rho_cgs, CO_ab, Q_CO, dlnQ_dlnT)
+ use dust_formation, only:mass_per_H
+
+ real, intent(in)  :: T, rho_cgs, CO_ab
+ real, intent(out) :: Q_CO, dlnQ_dlnT
+
+ real :: ngas, ncrit
+
+ ngas = rho_cgs / mass_per_H
+ ncrit = 3.3d6 * (T / 1000.0)**0.75
+
+ if (ngas > ncrit) then
+    Q_CO = 8.3d-21 * (T / 1000.0)**2 * CO_ab/3.7d-4 * ngas
+    dlnQ_dlnT = 0.0
+ else
+    Q_CO = 2.5d-27 * (T / 1000.0)**(5./4.) * CO_ab/3.7d-4 * ngas**2
+    dlnQ_dlnT = 0.0
+ endif
+
+end subroutine rotational_CO_cooling_McKee
 !-----------------------------------------------------------------------
 !+
 !  compute electron equilibrium abundance per nH atom (Palla et al 1983)
@@ -310,9 +545,50 @@ subroutine nelectron_mu(T_gas, rho_gas, nH, nHe, n_e, mu)
  endif
 
  n_e       = xx * nH + z1*(1.+z2) * nHe
- mu        = 4./(2.*xH*(1.+yy+2.*xx*yy)+xHe*(1+z1+z1*z2))
+ if (present(mu)) then
+    ! mean molecular weight in units of proton mass
+    mu        = 4./(2.*xH*(1.+yy+2.*xx*yy)+xHe*(1+z1+z1*z2))
+ endif
 
 end subroutine nelectron_mu
+
+subroutine rad_temp(Tref, Trad, xi, yi, zi, r_in)
+ use part, only:xyzmh_ptmass,iReff
+ real, intent(in)  :: Tref
+ real, intent(out) :: Trad
+ real, intent(in), optional  :: xi, yi, zi
+ real, intent(in), optional :: r_in
+ real :: W, Rstar, r
+
+!  Rstar = xyzmh_ptmass(iReff,1)
+!BAD !!!!!!!!!!!!!!!!!!! Rstar = sqrt(L/(4.*pi*sigma*Teff**4))
+ Rstar = 0.91 ! Radius in AU, since the input radius is actually the wind injection radius
+ if (present(r_in)) then
+    r = r_in
+ elseif (present(xi) .and. present(yi) .and. present(zi)) then
+    r = sqrt((xi-xyzmh_ptmass(1,1))**2 + (yi-xyzmh_ptmass(2,1))**2 + (zi-xyzmh_ptmass(3,1))**2)
+ else
+    print*, 'Error: either r_in or (xi, yi, zi) must be provided.'
+    stop
+ endif
+ W = 0.5*( 1. - sqrt( 1 - (Rstar/r)**2 ) )
+ Trad = Tref * W**0.20    ! p=1 for carbon dust
+
+end subroutine rad_temp
+
+subroutine radiative_heating(Trad, Tg, rho_cgs, Q_radHeat, dlnQ_radHeat)
+ use physcon, only:steboltz
+ real, intent(in)  :: Trad, Tg, rho_cgs
+ real, intent(out) :: Q_radHeat, dlnQ_radHeat
+ real, parameter   :: kappa_gas = 2.d-4      ! in cgs, from Woitke 2006, A&A, 452, 537–549
+
+ Q_radHeat = 4*steboltz*kappa_gas*(Trad**4-Tg**4)
+ dlnQ_radHeat = 0.
+
+!  print*, 'Radiative heating: ', Q_radHeat, 'T rad: ', Trad, 'Tg: ', Tg, 'rho_cgs: ', rho_cgs
+
+end subroutine radiative_heating
+
 
 !-----------------------------------------------------------------------
 !+
@@ -657,9 +933,27 @@ real function cool_H2_rovib(T_gas, nH, nH2)
     Lrl = 1.38d-22*exp(-9243./T_gas)*Qn
  endif
 
- cool_H2_rovib = nH2*( Lvh/(1.+(Lvh/Lvl)) + Lrh/(1.+(Lrh/Lrl)) )
+ ! L/(1+L/Ll) written as L*Ll/(L+Ll), to avoid 0/0 when both rates underflow at low T
+ cool_H2_rovib = nH2*( harmonic_rate(Lvh,Lvl) + harmonic_rate(Lrh,Lrl) )
 
 end function cool_H2_rovib
+
+!-----------------------------------------------------------------------
+!+
+!  combine a high-density (Lh) and a low-density (Ll) rate as
+!  Lh/(1+Lh/Ll) = Lh*Ll/(Lh+Ll), which is zero when both rates vanish
+!+
+!-----------------------------------------------------------------------
+pure real function harmonic_rate(Lh,Ll)
+ real, intent(in) :: Lh,Ll
+
+ if (Lh+Ll > 0.) then
+    harmonic_rate = Lh*Ll/(Lh+Ll)
+ else
+    harmonic_rate = 0.
+ endif
+
+end function harmonic_rate
 
 !-----------------------------------------------------------------------
 !+
@@ -681,8 +975,9 @@ real function cool_H2_dissociation(T_gas, rho_gas, mu, nH, nH2)
  n1    = 10.**(4.0   -0.416*x -0.327*x**2)
  n2    = 10.**(4.845 -1.3*x   +1.62*x**2)
  beta  = 1./(1.+n_gas*(2.*nH2/n_gas*((1./n2)-(1./n1))+1./n1))
- kD_H  = 1.2d-9*exp(-52400/T_gas)*(0.0933*exp(-17950./T_gas))**beta
- kD_H2 = 1.3d-9*exp(-53300/T_gas)*(0.0908*exp(-16200./T_gas))**beta
+ ! (a*exp(-b/T))**beta written as a**beta*exp(-b*beta/T), to avoid 0**beta at low T
+ kD_H  = 1.2d-9*0.0933**beta*exp(-(52400.+17950.*beta)/T_gas)
+ kD_H2 = 1.3d-9*0.0908**beta*exp(-(53300.+16200.*beta)/T_gas)
 
  cool_H2_dissociation = 7.18d-12*(nH2**2*kD_H2+nH*nH2*kD_H)
 

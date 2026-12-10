@@ -46,7 +46,7 @@ module wind
  type wind_state
     real :: dt,time,r,r0,Rstar,v,a,time_end,Tg,Tdust,vwind,vinfty
     real :: alpha, rho, p, u, c, dalpha_dr, r_old, Q, dQ_dr
-    real :: kappa,mu,gamma,tau_lucy,alpha_Edd,tau,K2
+    real :: kappa,mu,gamma,tau_lucy,alpha_Edd,tau,K2,K3
     real, allocatable :: dust_array(:)
     integer :: spcode, nsteps
     logical :: dt_force, error, find_sonic_solution
@@ -171,6 +171,7 @@ subroutine init_wind(params,time_end,state,tau_lucy_init)
 
  state%alpha_Edd  = 0.
  state%K2         = 0.
+ state%K3         = 0.
  state%mu         = gmw
  state%gamma      = wind_gamma
  if (ieos == 5 .and. (idust_opacity == 2 .or. idust_opacity == 3)) &
@@ -253,6 +254,7 @@ subroutine wind_step(params,state)
  if (idust_opacity == 2) then
     call evolve_chem(state%dt,state%Tg,state%rho,state%dust_array)
     state%K2        = state%dust_array(idK2)
+    state%K3        = state%dust_array(idK3)
     state%mu        = state%dust_array(idmu)
     state%gamma     = state%dust_array(idgamma)
     state%kappa     = calc_kappa_dust(state%dust_array(idK3), state%Tdust, state%rho)
@@ -348,7 +350,7 @@ subroutine wind_step(params,state)
  if (icooling > 0) then
     Q_old = state%Q
     call calc_cooling_rate(Q_code,dlnQ_dlnT,state%rho/unit_density,state%Tg,state%Tdust,&
-            state%mu,state%gamma,state%K2,state%kappa)
+            state%mu,state%gamma,state%kappa,1._4,state%dust_array)
     state%Q = Q_code*unit_ergg/utime
     state%dQ_dr = (state%Q-Q_old)/(1.e-10+state%r-state%r_old)
  endif
@@ -395,12 +397,14 @@ subroutine wind_step(params,state)
  type(wind_params), intent(in)    :: params
  real :: rvT(3), dt_next, v_old,dlnQ_dlnT,Q_code,pH,pH_tot,pH2
  real :: alpha_old,kappa_old,rho_old,Q_old,tau_lucy_bounded
+ real(kind=4) :: divv=1.
 
  kappa_old  = state%kappa
  alpha_old  = state%alpha
  if (idust_opacity == 2) then
     call evolve_chem(state%dt,state%Tg,state%rho,state%dust_array)
     state%K2        = state%dust_array(idK2)
+    state%K3        = state%dust_array(idK3)
     state%mu        = state%dust_array(idmu)
     state%gamma     = state%dust_array(idgamma)
     state%kappa     = calc_kappa_dust(state%dust_array(idK3), state%Tdust, state%rho)
@@ -503,7 +507,7 @@ subroutine wind_step(params,state)
  if (icooling > 0) then
     Q_old = state%Q
     call calc_cooling_rate(Q_code,dlnQ_dlnT,real(state%rho/unit_density),state%Tg,state%Tdust,&
-            state%mu,state%gamma,state%K2,state%kappa)
+         state%mu,state%gamma,state%kappa,divv,state%dust_array)
     state%Q = Q_code*unit_ergg/utime
     state%dQ_dr = (state%Q-Q_old)/(1.e-10+state%r-state%r_old)
  endif
@@ -1124,7 +1128,7 @@ subroutine save_windprofile (params,rout,rfill,tend,tcross,tfill,filename,isink)
        mu_base    = state%mu
        time_base  = state%time
        gamma_base = state%gamma
-       trvurho_tmp(:,writeline) = (/state%time,state%r,state%v,state%u,state%rho/)
+       trvurho_tmp(:,writeline) = (/state%time,state%r,state%v,get_u_inject(state),state%rho/)
        if (idust_opacity == 2) dust_tmp(:,writeline) = (/state%dust_array(1:n_nucleation)/)
        if (idust_opacity == 3) dust_tmp(:,writeline) = (/state%dust_array(1:n_condensation)/)
 
@@ -1193,6 +1197,26 @@ end subroutine warn_bound_wind
 
 !-----------------------------------------------------------------------
 !
+!  specific internal energy (cgs) of the injected particles: the 1D wind
+!  is integrated as an ideal gas, so for a non-ideal equation of state
+!  compute u from the density and temperature of the wind profile
+!
+!-----------------------------------------------------------------------
+real function get_u_inject(state) result(u)
+ use eos,   only:ieos,eos_is_non_ideal,get_u_from_rhoT
+ use units, only:unit_density,unit_ergg
+ type(wind_state), intent(in) :: state
+
+ if (eos_is_non_ideal(ieos) .and. .not.isothermal) then
+    u = get_u_from_rhoT(state%rho/unit_density,state%Tg,state%mu,ieos,state%gamma)*unit_ergg
+ else
+    u = state%u
+ endif
+
+end function get_u_inject
+
+!-----------------------------------------------------------------------
+!
 !  write header for the wind profile file
 !
 !-----------------------------------------------------------------------
@@ -1206,7 +1230,7 @@ subroutine filewrite_header(iunit,nwrite)
     nwrite = 23
     write(fmt,*) nwrite
     write(iunit,'('// adjustl(fmt) //'(a17))') 't','r','v','T','c','p','u','rho','alpha','dvdt',&
-         'mu','S','Jstar','K0','K1','K2','K3','tau_lucy','kappa','tau','Tdust','gamma','Q'
+         'mu','gamma','S','Jstar','K0','K1','K2','K3','tau_lucy','kappa','tau','Tdust','Q'
  elseif (idust_opacity == 3) then
     nwrite = 30
     write(fmt,*) nwrite

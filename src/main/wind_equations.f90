@@ -54,7 +54,7 @@ subroutine evolve_hydro(dt, rvT, Rstar_cgs, Mdot_cgs, mu, gamma, alpha, dalpha_d
  real, parameter :: rvt_tol = 1.e-2, safety = 0.9, pshrnk = -0.25, errcon = 1.89e-4, pgrow = -0.2
  character(len=3), parameter :: RK_solver = 'RK4'
 
- cs = sqrt(gamma*Rg*rvT(2)/mu)
+ cs = sqrt(gamma*Rg*rvT(3)/mu)
  rold = rvT(1)
  err = 1.
  do while (err > rvt_tol)
@@ -292,7 +292,7 @@ subroutine calc_dvT_dr(r,v,T0,Rstar_cgs,Mdot_cgs,mu0,gamma0,alpha,dalpha_dr,Q,dQ
  use physcon, only:Gg,Rg,pi
  use dim,     only:update_muGamma
  use options, only:icooling,ieos
- use dust_formation,   only:calc_muGamma,idust_opacity
+ use dust_formation, only:calc_muGamma
  real, intent(in)  :: r, v, T0, mu0, gamma0, alpha, dalpha_dr, Q, dQ_dr, Rstar_cgs, Mdot_cgs
  real, intent(out) :: dv_dr, dT_dr
  real, intent(out) :: numerator, denominator

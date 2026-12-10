@@ -127,9 +127,9 @@ subroutine dust_growth_condensation(T,rho_cgs,dt,wind_CO_ratio,fol,fqu,fpy,fir,f
  real, intent(out)           :: kappa_dust,pH_tot
  real, intent(out), optional :: abund(ncols)
  real, intent(in), optional  :: pressure_cgs
- real :: Vth_SiO, Vth_Mg, Vth_H2O, Vth_ir, Vth_Si2C, Vth_carb, Vth_C2H2
+ real :: Vth_SiO, Vth_Mg, Vth_H2O, Vth_ir, Vth_Si2C, Vth_C2H2
  real :: Jdec_ol, Jdec_qu, Jdec_py, Jdec_ir, Jdec_sc, Jdec_carb
- real :: Jgr_SiO_ol, Jgr_Mg_ol, Jgr_H2O_ol, Jgr_SiO_qu, Jgr_Mg_qu, Jgr_H2O_qu, Jgr_SiO_py, Jgr_Mg_py, Jgr_H2O_py
+ real :: Jgr_SiO_ol, Jgr_Mg_ol, Jgr_H2O_ol, Jgr_SiO_qu, Jgr_H2O_qu, Jgr_SiO_py, Jgr_Mg_py, Jgr_H2O_py
  real :: Jgr_ol,  Jgr_qu,  Jgr_py,  Jgr_ir,  Jgr_sc,  Jgr_carb
  real :: kappa_ol,kappa_qu,kappa_py,kappa_ir,kappa_sc,kappa_carb
  real :: P_H2, P_Si, kT, S_ol, S_qu, S_py, S_ir, S_sc, S_carb, fac
@@ -142,9 +142,9 @@ subroutine dust_growth_condensation(T,rho_cgs,dt,wind_CO_ratio,fol,fqu,fpy,fir,f
 
  !XXX Aqui debo poner los valores de fol, fpy, fqu para restar las abundancias de Mg, H2O,
  if (present(pressure_cgs)) then
-    call network(T,rho_cgs,mu,gamma,wind_CO_ratio,pH_tot,fol,fpy,fqu,fir,fsc,fcarb,abundance,pressure_cgs)
+    call network(T,rho_cgs,mu,gamma,wind_CO_ratio,fol,fpy,fqu,fir,fsc,fcarb,pH_tot,abundance,pressure_cgs)
  else
-    call network(T,rho_cgs,mu,gamma,wind_CO_ratio,pH_tot,fol,fpy,fqu,fir,fsc,fcarb,abundance)
+    call network(T,rho_cgs,mu,gamma,wind_CO_ratio,fol,fpy,fqu,fir,fsc,fcarb,pH_tot,abundance)
  endif
  if (present(abund)) abund = abundance
 

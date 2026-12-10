@@ -20,6 +20,7 @@ module eos_gasradrec
 !
  implicit none
  integer, public :: irecomb = 0 ! types of recombination energy to include for ieos=20
+ logical, public :: gasradrec_rad = .true. ! include radiation energy and pressure in the gas EoS
  public :: equationofstate_gasradrec,calc_uT_from_rhoP_gasradrec,calc_uP_from_rhoT_gasradrec,&
            read_options_eos_gasradrec,write_options_eos_gasradrec,eos_info_gasradrec,init_eos_gasradrec
  private
@@ -48,11 +49,7 @@ subroutine equationofstate_gasradrec(d,eint,T,imu,X,Y,p,cf,gamma_eff,cveff_out,d
  integer, parameter  :: nmax = 500
  integer n
 
- if (.not. present(do_radiation)) then
-    do_radiation_local = .false.
- else
-    do_radiation_local = do_radiation
- endif
+ do_radiation_local = exclude_radiation(do_radiation)
  corr=huge(0.); Tdot=0.; logd=log10(d); dt=0.9; Tguess=T
 
  do n = 1,nmax
@@ -102,6 +99,21 @@ end subroutine equationofstate_gasradrec
 
 !-----------------------------------------------------------------------
 !+
+!  Whether to exclude radiation energy and pressure from the gas EoS:
+!  either radiation is evolved separately (do_radiation) or the gas is
+!  optically thin, so it is not in equilibrium with radiation (gasradrec_rad=F)
+!+
+!-----------------------------------------------------------------------
+logical function exclude_radiation(do_radiation)
+ logical, intent(in), optional :: do_radiation
+
+ exclude_radiation = .not.gasradrec_rad
+ if (present(do_radiation)) exclude_radiation = exclude_radiation .or. do_radiation
+
+end function exclude_radiation
+
+!-----------------------------------------------------------------------
+!+
 !  To compute sound speed squared from d and T, given the pressure p and
 !  specific internal energy u already computed at (d,T)
 !+
@@ -113,11 +125,7 @@ function get_cs2(d,T,X,Y,p,u,do_radiation) result(cs2)
  logical :: do_radiation_local
  real    :: cs2,imu,u1,p1,dPdrho,dPdT,dudrho,dudT
 
- if (.not. present(do_radiation)) then
-    do_radiation_local = .false.
- else
-    do_radiation_local = do_radiation
- endif
+ do_radiation_local = exclude_radiation(do_radiation)
 
  ! derivatives of P(rho,T) and u(rho,T) by one-sided differences
  call calc_uP_from_rhoT_gasradrec(d*(1.+eps),T,X,Y,u1,p1,imu,do_radiation_local)
@@ -149,11 +157,7 @@ subroutine calc_uP_from_rhoT_gasradrec(rho,T,X,Y,eint,p,imu,do_radiation)
  real              :: logrho,erec,cveff
  logical           :: do_radiation_local
 
- if (.not. present(do_radiation)) then
-    do_radiation_local = .false.
- else
-    do_radiation_local = do_radiation
- endif
+ do_radiation_local = exclude_radiation(do_radiation)
 
  logrho = log10(rho)
  call get_erec_cveff(logrho,T,X,Y,erec,cveff)
@@ -189,11 +193,7 @@ subroutine calc_uT_from_rhoP_gasradrec(rhoi,presi,X,Y,T,u,mui,ierr,do_radiation)
  logical                       :: do_radiation_local
  integer, parameter            :: nmax = 500
 
- if (.not. present(do_radiation)) then
-    do_radiation_local = .false.
- else
-    do_radiation_local = do_radiation
- endif
+ do_radiation_local = exclude_radiation(do_radiation)
 
  if (T <= 0.) T = min((3.*presi/radconst)**0.25, presi/(rhoi*Rg))  ! initial guess for temperature
  ierr = 0
@@ -265,6 +265,7 @@ subroutine eos_info_gasradrec(iprint)
  integer, intent(in) :: iprint
 
  write(iprint,"(/,a,i1)") ' Gas+rad+rec EoS: irecomb = ',irecomb
+ if (.not.gasradrec_rad) write(iprint,"(a)") ' Radiation energy and pressure excluded from the gas EoS'
 
 end subroutine eos_info_gasradrec
 
@@ -279,6 +280,7 @@ subroutine read_options_eos_gasradrec(db,nerr)
  integer,      intent(inout) :: nerr
 
  call read_inopt(irecomb,'irecomb',db,errcount=nerr,min=0,max=3)
+ call read_inopt(gasradrec_rad,'gasradrec_rad',db,errcount=nerr,default=gasradrec_rad)
 
 end subroutine read_options_eos_gasradrec
 
@@ -292,6 +294,7 @@ subroutine write_options_eos_gasradrec(iunit)
  integer, intent(in) :: iunit
 
  call write_inopt(irecomb,'irecomb','recombination energy to include. 0=H2+H+He, 1=H+He, 2=He, 3=none',iunit)
+ call write_inopt(gasradrec_rad,'gasradrec_rad','include radiation in gas EoS (F for optically thin gas)',iunit)
 
 end subroutine write_options_eos_gasradrec
 

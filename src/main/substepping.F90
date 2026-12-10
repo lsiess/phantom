@@ -1124,7 +1124,7 @@ end subroutine get_force
 subroutine cooling_abundances_update(i,pmassi,xyzh,vxyzu,eos_vars,abundance,nucleation,condensation,dust_temp, &
                                      divcurlv,abundc,abunde,abundo,abundsi,dt,dphot0)
  use dim,             only:h2chemistry,do_nucleation,do_condensation,use_krome,update_muGamma,store_dust_temperature
- use part,            only:idK2,idmu,idkappa,idgamma,imu,igamma,nabundances,icmu,ickappa,icgamma,rho,itemp,iX,iZ
+ use part,            only:idmu,idgamma,imu,igamma,nabundances,icmu,icgamma,rho,itemp,iX,iZ
  use cooling_ism,     only:nabn,dphotflag
  use options,         only:icooling
  use chem,            only:update_abundances,get_dphot
@@ -1201,11 +1201,11 @@ subroutine cooling_abundances_update(i,pmassi,xyzh,vxyzu,eos_vars,abundance,nucl
        ! cooling with stored dust temperature
        if (do_nucleation) then
           call energ_cooling(xyzh(1,i),xyzh(2,i),xyzh(3,i),vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                    dust_temp(i),nucleation(idmu,i),nucleation(idgamma,i),nucleation(idkappa,i),nucleation(idK2,i),&
+                    dust_temp(i),nucleation(idmu,i),nucleation(idgamma,i),dust_prop=nucleation(:,i),&
                     X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
        elseif (do_condensation) then
           call energ_cooling(xyzh(1,i),xyzh(2,i),xyzh(3,i),vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                    dust_temp(i),condensation(icmu,i),condensation(icgamma,i),condensation(ickappa,i),&
+                    dust_temp(i),condensation(icmu,i),condensation(icgamma,i),dust_prop=condensation(:,i),&
                     X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
        elseif (update_muGamma) then
           call energ_cooling(xyzh(1,i),xyzh(2,i),xyzh(3,i),vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&

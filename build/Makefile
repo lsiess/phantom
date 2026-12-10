@@ -482,6 +482,8 @@ SRCCHEM= fs_data.f90 mol_data.f90 utils_spline.f90 \
          cooling_gammie.f90 \
          cooling_koyamainutsuka.f90 \
          cooling_ism.f90 \
+	 h2_opac_table.f90 \
+         cooling_AGBwinds.f90 \
          cooling_molecular.f90 \
          cooling_radapprox.f90\
          cooling_functions.f90 \
@@ -511,10 +513,10 @@ SOURCES= physcon.f90 ${CONFIG} ${SRCKERNEL} io.F90 units.f90 geometry.f90 \
          viscosity.f90 damping.f90 shock_capturing.f90 mcfost_utils.f90 radiation_utils.f90 options.f90 \
          cons2primsolver.f90 cons2prim.f90 \
          centreofmass.f90 ${SRCPOT} checkconserved.f90 \
-         utils_filenames.f90 utils_summary.F90 ${SRCCHEM} ${SRCDUST} \
+         utils_filenames.f90 utils_summary.F90 ${SRCDUST} \
          mpi_memory.f90 mpi_derivs.F90 mpi_tree.F90 mpi_sections.F90 kdtree.F90 mpi_kdtree.F90 neigh_kdtree.F90 utils_healpix.f90 utils_raytracer.f90 \
          dust_formation.f90 chemistry_moments.f90 chemistry_condensation.f90 dust_moments.f90 dust_condensation.f90 \
-         partinject.f90 utils_inject.f90 ptmass_radiation.f90 ptmass_heating.f90 ptmass_tree.f90 \
+         ${SRCCHEM} partinject.f90 utils_inject.f90 ptmass_radiation.f90 ptmass_heating.f90 ptmass_tree.f90 \
          utils_deriv.f90 utils_neighcompact.f90 utils_implicit.f90 mpi_radiation.F90 radiation_implicit.f90 ${SRCTURB} \
          grids_for_setup.f90\
          ${SRCINJECT_DEPS} wind_equations.f90 wind.F90  \

@@ -2772,7 +2772,7 @@ subroutine finish_cell_and_store_results(icall,cell,fxyzu,xyzh,vxyzu,poten,dt,dv
  use options,        only:alpha,use_dustfrac,implicit_radiation,use_porosity
  use part,           only:iboundary,igas,isink,maxphase,maxvxyzu,nptmass,xyzmh_ptmass,eos_vars, &
                           massoftype,get_partinfo,tstop,strain_from_dvdx,ithick,iradP,sinks_have_heating,&
-                          luminosity,nucleation,condensation,idK2,idkappa,ickappa,dust_temp,ndustsmall,imu,&
+                          luminosity,nucleation,condensation,dust_temp,ndustsmall,imu,&
                           igamma,aprmassoftype,iX,iZ
  use cooling,        only:energ_cooling,cooling_in_step
  use ptmass_heating, only:energ_sinkheat
@@ -3179,11 +3179,11 @@ subroutine finish_cell_and_store_results(icall,cell,fxyzu,xyzh,vxyzu,poten,dt,dv
                    ! cooling with stored dust temperature
                    if (do_nucleation) then
                       call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,dust_temp(i),&
-                           eos_vars(imu,i),eos_vars(igamma,i),nucleation(idkappa,i),nucleation(idK2,i),&
+                           eos_vars(imu,i),eos_vars(igamma,i),dust_prop=nucleation(:,i),&
                            X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                    elseif (do_condensation) then
                       call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,dust_temp(i),&
-                           eos_vars(imu,i),eos_vars(igamma,i),condensation(ickappa,i),&
+                           eos_vars(imu,i),eos_vars(igamma,i),dust_prop=condensation(:,i),&
                            X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
                    else
                       call energ_cooling(xi,yi,zi,vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,dust_temp(i),&

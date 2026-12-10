@@ -14,18 +14,20 @@ module analysis
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: cooling, cooling_functions, cooling_solver, dim,
-!   dust_formation, infile_utils, initial, options, physcon, prompting,
+! :Dependencies: chemistry_moments, cooling_solver, dim, dust_formation,
+!   eos, infile_utils, initial, options, physcon, prompting,
 !   readwrite_infile, units
 !
 
- use cooling
- use cooling_functions
- use cooling_solver
- use physcon,          only:mass_proton_cgs,kboltz,atomic_mass_unit,patm
- use dust_formation,   only:calc_muGamma,set_abundances,kappa_gas,calc_kappa_bowen,&
-                              chemical_equilibrium_light,mass_per_H
- use dim,              only:nElements
+ use cooling_solver,   only:calc_cooling_rate,energ_cooling_solver,init_cooling_solver,calc_Q,&
+                            print_cooling_rates,excitation_HI,relax_Bowen,dust_collision,&
+                            relax_Stefan,cooling_AGB,shock_problem,high_temp,icool_method,Townsend_test,&
+                            T0_value
+ use cooling_functions, only:T1_factor
+ use physcon,          only:mass_proton_cgs,kboltz,atomic_mass_unit,patm,Rg
+ use dust_formation,   only:calc_muGamma,set_abundances,calc_kappa_bowen,mass_per_H,eps,iC,&
+                            icoolH,icoolH2,icoolHe,icoolCO,icoolH2O,icoolOH
+ use units,            only:unit_ergg,unit_density
 
  implicit none
 
@@ -34,8 +36,6 @@ module analysis
 
  private
  integer :: analysis_to_perform
- real    :: Aw(nElements) = [1.0079, 4.0026, 12.011, 15.9994, 14.0067, 20.17, 28.0855, 32.06, 55.847, 47.867]
- real    :: eps(nElements) = [1.d0, 1.04d-1, 0.0,  6.d-4, 2.52d-4, 1.17d-4, 3.58d-5, 1.85d-5, 3.24d-5, 8.6d-8]
 
 contains
 
@@ -73,10 +73,8 @@ end subroutine do_analysis
 subroutine test_cooling_solvers(dumpfile)
 
  use prompting, only:prompt
- use physcon,   only:Rg
- use units,     only:unit_ergg,unit_density
  use options,   only:icooling
- use eos,       only:ieos,get_u_from_rhoT,X_in,Z_in
+ use eos,       only:ieos,X_in,Z_in,gmw,eos_gamma=>gamma,init_eos
  ! For reading the input file:
  use units,            only:utime,umass,udist,set_units
  use infile_utils,     only:open_db_from_file,inopts,read_inopt,close_db
@@ -87,13 +85,15 @@ subroutine test_cooling_solvers(dumpfile)
  real :: tstart,tlast,dtstep,dti(ndt),tcool
  real :: rho, T_gas, rho_gas   !rho in code units
  real :: mu, gamma
- real :: K2, kappa       !cgs
+ real :: kappa           !cgs
+ real :: dust_prop(1)    ! index of the test cooling function
+ real(kind=4) :: divv
  real :: Q, dlnQ_dlnT
  real :: u,ui,dudt,T_on_u,Tout,dt,tcool0
  real :: T_floor
  ! For reading the input file:
  character(len=*), intent(in) :: dumpfile
- real :: utime_tmp,umass_tmp,udist_tmp,pH_tot,pH,pH2
+ real :: utime_tmp,umass_tmp,udist_tmp
  character(len=120)            :: infile,logfile,evfile,dfile
 
  integer :: i,imethod,ierr,iunit,ifunct,irate
@@ -103,8 +103,8 @@ subroutine test_cooling_solvers(dumpfile)
  excitation_HI  = 99
  icooling = 1
  icool_method = 1 !0=implicit, 1=explicit, 2=exact solution
- K2    = 0.
  kappa = 0.
+ divv  = 0.
 
  !temperature
  T_gas   = 1.d6
@@ -125,10 +125,20 @@ subroutine test_cooling_solvers(dumpfile)
  call initialise()
  call set_units(udist_tmp,umass_tmp,utime_tmp)
  call read_infile(infile,logfile,evfile,dfile)
+ ! the analytic solutions assume an ideal gas, T = (gamma-1)*mu*u/Rg
+ ieos = 2
+ call init_eos(ieos,ierr)
 
+ ! only the test cooling function: switch off the other processes read from the input file
+ relax_Bowen    = 0
+ dust_collision = 0
+ relax_Stefan   = 0
+ cooling_AGB    = 0
+ high_temp      = 0
  call init_cooling_solver(ierr)
  call set_abundances
- if (ieos == 5) call calc_muGamma(rho_gas, T_gas, mu, gamma, pH_tot, pH, pH2)
+ mu    = gmw
+ gamma = eos_gamma
 
  print "(29(a,/))", &
       'Select cooling function',&
@@ -168,18 +178,25 @@ subroutine test_cooling_solvers(dumpfile)
     label = '_linear.dat'
  end select
 
+ tstart = 0.01
  if (excitation_HI == 1) then
+    !HI cooling is only active between 3000 and 1.2e4 K
     Townsend_test = .true.
-    T_floor = 10000.
-    tstart = 0.01
+    T_gas   = 1.1d4
+    T_floor = 3000.
  else
-    K2 = ifunct
     Townsend_test = .false.
     T_floor = 10.
-    tstart = 0.01
+ endif
+ if (shock_problem == 1) then
+    !start at the peak of the piecewise law, Tmid = (T0+T1)/2, then cool towards T0
+    T0_value = 2.*T_gas/(1.+T1_factor)
+    T_floor  = T0_value
+    call init_cooling_solver(ierr) !Tref depends on T0_value
  endif
 
- call calc_cooling_rate(Q, dlnQ_dlnT, rho, T_gas, T_gas, mu, gamma, K2, kappa)
+ dust_prop(1) = real(ifunct)
+ call calc_cooling_rate(Q, dlnQ_dlnT, rho, T_gas, T_gas, mu, gamma, kappa, divv, dust_prop)
  tcool  = abs(kboltz*T_gas/((gamma-1.)*mu*atomic_mass_unit*Q*unit_ergg)) !code unit
  tcool0 = tcool
  T_on_u = (gamma-1.)*mu*unit_ergg/Rg
@@ -201,10 +218,10 @@ subroutine test_cooling_solvers(dumpfile)
 
  do imethod = 0,2
     icool_method = imethod !0=implicit, 1=explicit, 2=exact solution
-    print *,'#Tin=',T_gas,', rho_cgs=',rho_gas,', imethod=',icool_method,', cooling funct =',ifunct,excitation_HI,k2
+    print *,'#Tin=',T_gas,', rho_cgs=',rho_gas,', imethod=',icool_method,', cooling funct =',ifunct,excitation_HI
     do i = 1,ndt
        dt = tcool0*dti(i)
-       call energ_cooling_solver(ui,T_gas,dudt,rho,dt,mu,gamma,0.,K2,kappa,X_in,Z_in)
+       call energ_cooling_solver(ui,T_gas,dudt,rho,dt,mu,gamma,0.,kappa,divv,X_in,Z_in,dust_prop)
        u = ui+dt*dudt
        Tout = max(u*T_on_u,T_floor)
        write(iunit,*) dti(i),dt,Tout,dudt,get_Texact(ifunct,T_gas,dt,tcool0,T_floor)
@@ -218,26 +235,27 @@ subroutine test_cooling_solvers(dumpfile)
 
  !perform explicit integration
  icool_method = 1
- call integrate_cooling('test_cooling_explicit'//trim(label),ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa)
+ call integrate_cooling('test_cooling_explicit'//trim(label),ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa,dust_prop)
 
  !perform implicit integration
  icool_method = 0
- call integrate_cooling('test_cooling_implicit'//trim(label),ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa)
+ call integrate_cooling('test_cooling_implicit'//trim(label),ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa,dust_prop)
 
  !perform exact integration
  icool_method = 2
- call integrate_cooling('test_cooling_exact'//trim(label),ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa)
+ call integrate_cooling('test_cooling_exact'//trim(label),ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa,dust_prop)
 
 end subroutine test_cooling_solvers
 
 !-----------------------------------------------------------
 ! time integration of du/dt between t=0 and t=10*tcool
 !-----------------------------------------------------------
-subroutine integrate_cooling(file_in,ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa)
+subroutine integrate_cooling(file_in,ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,mu,gamma,kappa,dust_prop)
  use eos, only:X_in,Z_in
  integer,          intent(in) :: ifunct
- real,             intent(in) :: tcool0,ui,rho,mu,gamma,T_gas,T_floor,tstart,kappa
+ real,             intent(in) :: tcool0,ui,rho,mu,gamma,T_gas,T_floor,tstart,kappa,dust_prop(:)
  character(len=*), intent(in) :: file_in
+ real(kind=4), parameter :: divv = 0.
  real :: time,dudt,dt,Tout,u,tend,dt_fact,T_on_u
  integer :: iunit
 
@@ -253,7 +271,7 @@ subroutine integrate_cooling(file_in,ifunct,T_gas,T_floor,tcool0,tstart,ui,rho,m
  open(newunit=iunit,file=file_in,status='replace')
  write(iunit,*) tstart,dT,Tout,dudt,get_Texact(99,T_gas,time,tcool0,T_floor)
  do while (time < tend)! .and. Tout > T_floor)
-    call energ_cooling_solver(u,T_from_u(rho,u,mu,gamma),dudt,rho,dt,mu,gamma,0.,dble(ifunct),kappa,X_in,Z_in)
+    call energ_cooling_solver(u,u*T_on_u,dudt,rho,dt,mu,gamma,0.,kappa,divv,X_in,Z_in,dust_prop)
     u = u+dt*dudt
     Tout = max(u*T_on_u,T_floor)
     time = time+dt
@@ -282,7 +300,7 @@ real function get_Texact(ifunct,T_gas,time,tcool0,T_floor)
  case (3)
     get_Texact = max(1./sqrt(1./T_gas**2*(1.+2.*time/tcool0)),T_floor)
  case (-3)
-    get_Texact = max(sqrt(sqrt(T_gas**4*(1.-4.*time/tcool0))),T_floor)
+    get_Texact = max(sqrt(sqrt(T_gas**4*max(1.-4.*time/tcool0,0.))),T_floor)
  case default
     get_Texact = T_gas
  end select
@@ -290,7 +308,7 @@ real function get_Texact(ifunct,T_gas,time,tcool0,T_floor)
 end function get_Texact
 
 subroutine get_rate
- use eos, only:ieos
+ use eos, only:gmw,eos_gamma=>gamma
 
  real :: T_gas, rho_gas, mu, gamma, nH, nH2, nHe, nCO, nH2O, nOH, kappa_gas
  real :: pH, pH2, pH_tot
@@ -302,9 +320,12 @@ subroutine get_rate
  rho_gas    = 1.d-15
 
  call set_abundances
- if (ieos == 5) call calc_muGamma(rho_gas, T_gas, mu, gamma, pH_tot, pH, pH2)
- nH         = pH  *(patm*MPH(eps, Aw))/(mu*mass_proton_cgs*kboltz*T_gas)
- nH2        = pH2 *(patm*MPH(eps, Aw))/(mu*mass_proton_cgs*kboltz*T_gas)
+ mu    = gmw
+ gamma = eos_gamma
+ call calc_muGamma(rho_gas, T_gas, mu, gamma, pH_tot, pH, pH2)
+ ! partial pressures (atm) to number densities
+ nH         = pH *patm/(kboltz*T_gas)
+ nH2        = pH2*patm/(kboltz*T_gas)
 
  n_gas      = rho_gas/(mu*mass_proton_cgs)
  nHe        = 1.d-1*n_gas
@@ -329,12 +350,15 @@ subroutine get_rate
 end subroutine get_rate
 
 subroutine generate_grid
+ use dim,               only:nabn_AGB
+ use eos,               only:gmw,eos_gamma=>gamma
+ use chemistry_moments, only:chemical_equilibrium_light
 
  real :: logtmin,logtmax,logT,dlogt,T,crate,nH_tot,rho_cgs
  real :: pC, pC2, pC2H, pC2H2, mu, gamma, T_dust, d2g, v_drift
- real :: nH, nH2, nHe, nCO, nH2O, nOH, a, rho_grain, kappa_g, n_gas, kappa_dust, JL
+ real :: a, rho_grain, kappa_g, kappa_dust, JL, Tchem, abundi(nabn_AGB)
  integer :: i,iunit
- integer, parameter :: nt = 400, iC=3
+ integer, parameter :: nt = 400
 
  logtmax = log10(1.e8)
  logtmin = log10(1.e0)
@@ -352,16 +376,18 @@ subroutine generate_grid
  JL         = 2.5d-12     ! Value taken from Barstow et al. 1997
  rho_cgs    = 1.d-15
 
+ nH_tot     = rho_cgs/mass_per_H
  do i=1,nt
     logT   = logtmin + (i-1)*dlogt
     T      = 10**logT
     T_dust = T
     kappa_dust = calc_kappa_bowen(T)
-    nH_tot     = rho_cgs/mass_per_H
-    n_gas      = rho_cgs/(mu*mass_proton_cgs)
-    call chemical_equilibrium_light(rho_cgs, T, eps(iC), pC, pC2, pC2H, pC2H2, mu, gamma, nH, nH2, nHe, nCO, nH2O, nOH)
-    crate = calc_Q(T, rho_cgs, mu, nH, nH2, nHe, nCO, nH2O, nOH, kappa_g, &
-                     T_dust, v_drift, d2g, a, rho_grain, kappa_dust, JL)
+    mu     = gmw
+    gamma  = eos_gamma
+    Tchem  = T   ! may be reset to Tmol by the chemistry
+    call chemical_equilibrium_light(rho_cgs, Tchem, eps(iC), pC, pC2, pC2H, pC2H2, mu, gamma, abundi)
+    crate = calc_Q(T, rho_cgs, mu, abundi(icoolH), abundi(icoolH2), abundi(icoolHe), abundi(icoolCO), &
+                   abundi(icoolH2O), abundi(icoolOH), kappa_g, T_dust, v_drift, d2g, a, rho_grain, kappa_dust, JL)
     !ndens = (rho_cgs/mass_proton_cgs)*5.d0/7.d0
     !print *,rho_cgs, T, mu, gamma, nH, nH2, nHe, nCO, nH2O, nOH, crate
     write(iunit,*) t,crate/nH_tot**2,crate
@@ -369,16 +395,5 @@ subroutine generate_grid
  close(iunit)
 
 end subroutine generate_grid
-
-real function MPH(eps, Aw)
-
- real, intent(inout) :: eps(nElements), Aw(nElements)
- real :: wind_CO_ratio
-
- wind_CO_ratio = 2.0
- eps(3)        = eps(4) * wind_CO_ratio
- MPH           = atomic_mass_unit*dot_product(Aw,eps)
-
-end function MPH
 
 end module analysis

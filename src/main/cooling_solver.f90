@@ -33,7 +33,7 @@ module cooling_solver
  use cooling_functions, only:bowen_Cprime,lambda_shock_cgs,T0_value,T1_factor
  implicit none
  character(len=*), parameter :: label = 'cooling_library'
- integer, public :: excitation_HI = 0, relax_Bowen = 0, dust_collision = 0, relax_Stefan = 0, shock_problem = 0
+ integer, public :: excitation_HI = 0, relax_Bowen = 0, dust_collision = 0, relax_Stefan = 0, cooling_AGB = 0, shock_problem = 0
  integer, public :: icool_method  = 0, high_temp = 0
  integer, parameter :: nTg  = 64
  real :: Tref = 1.d7 !higher value of the temperature grid (for exact cooling)
@@ -57,6 +57,7 @@ contains
 subroutine init_cooling_solver(ierr)
  use io,  only:error
  use eos, only:ieos,eos_is_non_ideal
+ use cooling_AGBwinds,   only:init_cooling_AGB
  integer, intent(out) :: ierr
 
  ierr = 0
@@ -71,9 +72,12 @@ subroutine init_cooling_solver(ierr)
     ierr = 1
  endif
  !if no cooling flag activated, disable cooling
- if ( (excitation_HI+relax_Bowen+dust_collision+relax_Stefan+shock_problem+high_temp) == 0) then
+ if ( (excitation_HI+relax_Bowen+dust_collision+relax_Stefan+shock_problem+cooling_AGB+high_temp) == 0) then
     print *,'ERROR: no cooling prescription activated'
     ierr = 2
+ endif
+ if (cooling_AGB == 1) then
+   call init_cooling_AGB()
  endif
  call set_Tgrid()
 
@@ -87,20 +91,22 @@ end subroutine init_cooling_solver
 !   equations of state we use the implicit solver instead
 !+
 !-----------------------------------------------------------------------
-subroutine energ_cooling_solver(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,K2,kappa,Xlocal,Zlocal)
+subroutine energ_cooling_solver(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,Xlocal,Zlocal,dust_prop)
  use eos, only:ieos,eos_is_non_ideal
  real, intent(in)  :: ui,rho,dt                ! in code units
+ real(kind=4), intent(in) :: divv              ! in code units
  real, intent(in)  :: Tgas                     ! gas temperature from the equation of state
- real, intent(in)  :: Tdust,mu,gamma,K2,kappa  ! in cgs
+ real, intent(in)  :: Tdust,mu,gamma,kappa     ! in cgs
  real, intent(in)  :: Xlocal,Zlocal            ! hydrogen and metal mass fractions
+ real, intent(in), optional :: dust_prop(:)   ! nucleation or condensation properties of the particle
  real, intent(out) :: dudt                     ! in code units
 
  if (icool_method == 2 .and. .not.eos_is_non_ideal(ieos)) then
-    call exact_cooling(ui,dudt,rho,dt,mu,gamma,Tdust,K2,kappa)
+    call exact_cooling(ui,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,dust_prop)
  elseif (icool_method == 1) then
-    call explicit_cooling(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,K2,kappa,Xlocal,Zlocal)
+    call explicit_cooling(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,Xlocal,Zlocal,dust_prop)
  else
-    call implicit_cooling(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,K2,kappa,Xlocal,Zlocal)
+    call implicit_cooling(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,Xlocal,Zlocal,dust_prop)
  endif
 
 end subroutine energ_cooling_solver
@@ -110,14 +116,16 @@ end subroutine energ_cooling_solver
 !   explicit cooling
 !+
 !-----------------------------------------------------------------------
-subroutine explicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa, Xlocal, Zlocal)
+subroutine explicit_cooling(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,Xlocal,Zlocal,dust_prop)
  use eos, only:ieos,get_u_from_rhoT
  real, intent(in)  :: ui, Tgas, rho, dt, Tdust, mu, gamma !code units
- real, intent(in)  :: K2, kappa, Xlocal, Zlocal
+ real, intent(in)  :: kappa, Xlocal, Zlocal
+ real(kind=4), intent(in) :: divv
+ real, intent(in), optional  :: dust_prop(:)
  real, intent(out) :: dudt                         !code units
  real              :: u,Q,dlnQ_dlnT
 
- call calc_cooling_rate(Q, dlnQ_dlnT, rho, Tgas, Tdust, mu, gamma, K2, kappa)
+ call calc_cooling_rate(Q,dlnQ_dlnT,rho,Tgas,Tdust,mu,gamma,kappa,divv,dust_prop)
  if (ui + Q*dt < 0.) then   ! assume thermal equilibrium
     if (Townsend_test) then
        !special fix for Townsend benchmark
@@ -143,12 +151,15 @@ end subroutine explicit_cooling
 !   step leaves the interval known to contain the root
 !+
 !-----------------------------------------------------------------------
-subroutine implicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa, Xlocal, Zlocal)
+subroutine implicit_cooling(ui,Tgas,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,Xlocal,Zlocal,dust_prop)
  use, intrinsic :: ieee_arithmetic, only:ieee_is_nan
  use eos, only:ieos,get_u_from_rhoT
  use io,  only:warning
+ use dim, only:nabn_AGB
  real, intent(in)  :: ui, Tgas, rho, dt, mu, gamma
- real, intent(in)  :: Tdust, K2, kappa, Xlocal, Zlocal
+ real, intent(in)  :: Tdust, kappa, Xlocal, Zlocal
+ real(kind=4), intent(in) :: divv
+ real, intent(in), optional  :: dust_prop(:)
  real, intent(out) :: dudt
 
  real, parameter    :: tol = 1.e-6, Tmin = 1.
@@ -156,8 +167,10 @@ subroutine implicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa
  real               :: u,Q,dlnQ_dlnT,T,Tlo,Thi,Tnew,f,du_dT,df_dT,T_last,u_last
  integer            :: iter
  logical            :: converged
+ real               :: abundi(nabn_AGB)
 
- call calc_cooling_rate(Q,dlnQ_dlnT, rho, Tgas, Tdust, mu, gamma, K2, kappa)
+ abundi = 0.
+ call calc_cooling_rate(Q,dlnQ_dlnT,rho,Tgas,Tdust,mu,gamma,kappa,divv,dust_prop)
  !cooling negligible, return
  if (abs(Q) < tiny(0.)) then
     dudt = 0.
@@ -183,7 +196,7 @@ subroutine implicit_cooling(ui, Tgas, dudt, rho, dt, mu, gamma, Tdust, K2, kappa
  converged = .false.
  do iter=1,iter_max
     u = get_u_from_rhoT(rho,T,mu,ieos,gamma,Xlocal,Zlocal)
-    call calc_cooling_rate(Q,dlnQ_dlnT, rho, T, Tdust, mu, gamma, K2, kappa)
+    call calc_cooling_rate(Q,dlnQ_dlnT,rho,T,Tdust,mu,gamma,kappa,divv,dust_prop,abundi_in=abundi)
     f = u - ui - Q*dt
     converged = (abs(f) < tol*u)
     if (converged) exit
@@ -227,13 +240,15 @@ end subroutine implicit_cooling
 !   analytical cooling rate prescriptions
 !+
 !-----------------------------------------------------------------------
-subroutine exact_cooling(ui, dudt, rho, dt, mu, gamma, Tdust, K2, kappa)
+subroutine exact_cooling(ui,dudt,rho,dt,mu,gamma,Tdust,kappa,divv,dust_prop)
 
  use physcon, only:Rg
  use units,   only:unit_ergg
 
  real, intent(in)  :: ui, rho, dt, Tdust, mu, gamma
- real, intent(in)  :: K2, kappa
+ real, intent(in)  :: kappa
+ real(kind=4), intent(in) :: divv
+ real, intent(in), optional  :: dust_prop(:)
  real, intent(out) :: dudt
 
  real, parameter :: tol = 1.d-12
@@ -251,10 +266,10 @@ subroutine exact_cooling(ui, dudt, rho, dt, mu, gamma, Tdust, K2, kappa)
  if (T < T_floor) then
     Temp = T_floor
  elseif (T > Tref) then
-    call calc_cooling_rate(Q, dlnQ_dlnT, rho, T, Tdust, mu, gamma, K2, kappa)
+    call calc_cooling_rate(Q,dlnQ_dlnT,rho,T,Tdust,mu,gamma,kappa,divv,dust_prop)
     Temp = T+T_on_u*Q*dt
  else
-    call calc_cooling_rate(Qref,dlnQref_dlnT, rho, Tref, Tdust, mu, gamma, K2, kappa)
+    call calc_cooling_rate(Qref,dlnQref_dlnT,rho,Tref,Tdust,mu,gamma,kappa,divv,dust_prop)
     Qi = Qref
     Y         = 0.
     k         = nTg
@@ -262,8 +277,7 @@ subroutine exact_cooling(ui, dudt, rho, dt, mu, gamma, Tdust, K2, kappa)
     dlnQ_dlnT = dlnQref_dlnT  ! default value if Tgrid < T for all k
     do while (Tgrid(k) > T)
        k = k-1
-       call calc_cooling_rate(Q, dlnQ_dlnT, rho, Tgrid(k), Tdust, mu, gamma, K2, kappa)
-
+       call calc_cooling_rate(Q,dlnQ_dlnT,rho,Tgrid(k),Tdust,mu,gamma,kappa,divv,dust_prop)
        if ((Qi /= 0.) .and. (Q /= 0.)) then
           dlnQ_dlnT = log(Qi/Q)/log(Tgrid(k+1)/Tgrid(k))
           dlnQ_dlnT = sign(min(50.,abs(dlnQ_dlnT)),dlnQ_dlnT)
@@ -293,7 +307,7 @@ subroutine exact_cooling(ui, dudt, rho, dt, mu, gamma, Tdust, K2, kappa)
     !find new k for eq A7 (not necessarily the same as k for eq A5)
     do while(y>yk .AND. k>1)
        k = k-1
-       call calc_cooling_rate(Q, dlnQ_dlnT, rho, Tgrid(k), Tdust, mu, gamma, K2, kappa)
+       call calc_cooling_rate(Q,dlnQ_dlnT,rho,Tgrid(k),Tdust,mu,gamma,kappa,divv,dust_prop)
 
        if ((Qi /= 0.) .and. (Q /= 0.)) then
           dlnQ_dlnT = log(Qi/Q)/log(Tgrid(k+1)/Tgrid(k))
@@ -334,24 +348,34 @@ end subroutine exact_cooling
 !  calculate cooling rates
 !+
 !-----------------------------------------------------------------------
-subroutine calc_cooling_rate(Q, dlnQ_dlnT, rho, T, Teq, mu, gamma, K2, kappa)
+subroutine calc_cooling_rate(Q,dlnQ_dlnT,rho,T,Teq,mu,gamma,kappa,divv,dust_prop,abundi_in)
  use units,   only:unit_ergg,unit_density,utime
+ use dim,     only:nabn_AGB,do_nucleation
+ use part,    only:idK2
  use physcon, only:mass_proton_cgs
  use cooling_functions, only:cooling_neutral_hydrogen,&
-     cooling_Bowen_relaxation,cooling_dust_collision,&
+     cooling_Bowen_relaxation,AGB_cooling,cooling_dust_collision,&
      cooling_radiative_relaxation,piecewise_law, &
-     cooling_high_temp,testing_cooling_functions
+     cooling_high_temp,testing_cooling_functions, &
+     rad_temp,radiative_heating
  !use cooling_molecular, only:do_molecular_cooling,calc_cool_molecular
 
  real, intent(in)  :: rho, T, Teq     !rho in code units
- real, intent(in)  :: mu, gamma
- real, intent(in)  :: K2, kappa       !cgs
+ real, intent(in)  :: mu, gamma, kappa
+ real(kind=4), intent(in) :: divv
+ real, intent(in), optional  :: dust_prop(:)
+ real, intent(inout), optional      :: abundi_in(:)
  real, intent(out) :: Q, dlnQ_dlnT    !code units
 
- real :: Q_cgs,Q_H0, Q_relax_Bowen, Q_col_dust, Q_relax_Stefan, Q_molec, Q_shock
- real :: dlnQ_H0, dlnQ_relax_Bowen, dlnQ_col_dust, dlnQ_relax_Stefan, dlnQ_molec, dlnQ_shock
+ real :: Q_cgs,Q_H0, Q_relax_Bowen, Q_col_dust, Q_relax_Stefan, Q_coolingAGB, Q_molec, Q_shock
+ real :: dlnQ_H0, dlnQ_relax_Bowen, dlnQ_col_dust, dlnQ_relax_Stefan, dlnQ_coolingAGB, &
+ dlnQ_molec, dlnQ_shock
  real :: Q_hightemp, dlnQ_hightemp
  real :: rho_cgs, ndens
+ real :: abundi(nabn_AGB)
+
+ abundi = 0.
+ if (present(abundi_in)) abundi = abundi_in
 
  rho_cgs           = rho*unit_density
  ndens             = rho_cgs/mass_proton_cgs
@@ -360,6 +384,7 @@ subroutine calc_cooling_rate(Q, dlnQ_dlnT, rho, T, Teq, mu, gamma, K2, kappa)
  Q_relax_Bowen     = 0.
  Q_col_dust        = 0.
  Q_relax_Stefan    = 0.
+ Q_coolingAGB      = 0.
  Q_shock           = 0.
  Q_molec           = 0.
  Q_hightemp        = 0.
@@ -368,6 +393,7 @@ subroutine calc_cooling_rate(Q, dlnQ_dlnT, rho, T, Teq, mu, gamma, K2, kappa)
  dlnQ_relax_Bowen  = 0.
  dlnQ_col_dust     = 0.
  dlnQ_relax_Stefan = 0.
+ dlnQ_coolingAGB   = 0.
  dlnQ_shock        = 0.
  dlnQ_molec        = 0.
  dlnQ_hightemp     = 0.
@@ -375,23 +401,28 @@ subroutine calc_cooling_rate(Q, dlnQ_dlnT, rho, T, Teq, mu, gamma, K2, kappa)
  if (excitation_HI  == 1) call cooling_neutral_hydrogen(T, rho_cgs, Q_H0, dlnQ_H0)
  if (relax_Bowen    == 1) call cooling_Bowen_relaxation(T, Teq, rho_cgs, mu, gamma, &
                                                         Q_relax_Bowen, dlnQ_relax_Bowen)
- if (dust_collision == 1 .and. K2 > 0.) call cooling_dust_collision(T, Teq, rho_cgs, K2,&
-                                                        mu, Q_col_dust, dlnQ_col_dust)
+ if (dust_collision == 1 .and. do_nucleation .and. present(dust_prop)) then
+    if (dust_prop(idK2) > 0.) call cooling_dust_collision(T,Teq,rho_cgs,dust_prop(idK2),mu,Q_col_dust,dlnQ_col_dust)
+ endif
  if (relax_Stefan   == 1) call cooling_radiative_relaxation(T, Teq, kappa, Q_relax_Stefan,&
                                                         dlnQ_relax_Stefan)
+ if (cooling_AGB == 1) call AGB_cooling(T,Teq,rho_cgs,mu,gamma,Q_coolingAGB,dlnQ_coolingAGB,divv,dust_prop,abundi)
  if (shock_problem  == 1) call piecewise_law(T, T0_value, rho_cgs, ndens, Q_H0, dlnQ_H0)
  if (high_temp      == 1) call cooling_high_temp(T, rho_cgs, Q_hightemp, dlnQ_hightemp)
 
- if (excitation_HI  == 99) call testing_cooling_functions(int(K2), T, Q_H0, dlnQ_H0)
+ ! for testing, the index of the cooling function is passed in dust_prop(1)
+ if (excitation_HI  == 99 .and. present(dust_prop)) &
+    call testing_cooling_functions(nint(dust_prop(1)), T, Q_H0, dlnQ_H0)
  !if (do_molecular_cooling) call calc_cool_molecular(T, r, rho_cgs, Q_molec, dlnQ_molec)
 
- Q_cgs = Q_H0 + Q_relax_Bowen + Q_col_dust + Q_relax_Stefan + Q_molec + Q_shock + Q_hightemp
+ Q_cgs = Q_H0 + Q_relax_Bowen + Q_col_dust + Q_relax_Stefan + Q_coolingAGB &
+ + Q_molec + Q_shock + Q_hightemp
  if (Q_cgs == 0.) then
     dlnQ_dlnT = 0.
  else
     dlnQ_dlnT = (Q_H0*dlnQ_H0 + Q_relax_Bowen*dlnQ_relax_Bowen + Q_col_dust*dlnQ_col_dust&
-   + Q_relax_Stefan*dlnQ_relax_Stefan + Q_molec*dlnQ_molec + Q_shock*dlnQ_shock&
-   + Q_hightemp*dlnQ_hightemp)/Q_cgs
+   + Q_relax_Stefan*dlnQ_relax_Stefan + Q_coolingAGB*dlnQ_coolingAGB + Q_molec*dlnQ_molec&
+   + Q_shock*dlnQ_shock + Q_hightemp*dlnQ_hightemp)/Q_cgs
  endif
  !limit exponent to prevent overflow
  dlnQ_dlnT = sign(min(50.,abs(dlnQ_dlnT)),dlnQ_dlnT)
@@ -399,6 +430,11 @@ subroutine calc_cooling_rate(Q, dlnQ_dlnT, rho, T, Teq, mu, gamma, K2, kappa)
 
  !call testfunc()
  !call exit
+
+ ! Return updated abundances
+ if (present(abundi_in)) then
+    abundi_in = abundi
+ end if
 
 end subroutine calc_cooling_rate
 
@@ -540,6 +576,7 @@ subroutine write_options_cooling_solver(iunit)
  call write_inopt(excitation_HI,'excitation_HI','cooling via electron excitation of HI (1=on/0=off)',iunit)
  call write_inopt(relax_bowen,'relax_bowen','Bowen (diffusive) relaxation (1=on/0=off)',iunit)
  call write_inopt(relax_stefan,'relax_stefan','radiative relaxation (1=on/0=off)',iunit)
+ call write_inopt(cooling_AGB,'cooling_AGB','cooling for AGB winds (1=on/0=off)',iunit)
  call write_inopt(dust_collision,'dust_collision','dust collision (1=on/0=off)',iunit)
  call write_inopt(shock_problem,'shock_problem','piecewise formulation for analytic shock solution (1=on/0=off)',iunit)
  call write_inopt(high_temp,'high_temp','radiative cooling for high temperatures (1=on/0=off)',iunit)
@@ -566,6 +603,7 @@ subroutine read_options_cooling_solver(db,nerr)
  call read_inopt(excitation_HI,'excitation_HI',db,errcount=nerr,min=0,max=1)
  call read_inopt(relax_bowen,'relax_bowen',db,errcount=nerr,min=0,max=1)
  call read_inopt(relax_stefan,'relax_stefan',db,errcount=nerr,min=0,max=1)
+ call read_inopt(cooling_AGB,'cooling_AGB',db,errcount=nerr,min=0,max=1)
  call read_inopt(dust_collision,'dust_collision',db,errcount=nerr,min=0,max=1)
  call read_inopt(shock_problem,'shock_problem',db,errcount=nerr,min=0,max=1)
  call read_inopt(high_temp,'high_temp',db,errcount=nerr,min=0,max=1,default=high_temp)
