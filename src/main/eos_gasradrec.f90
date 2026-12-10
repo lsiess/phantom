@@ -22,7 +22,8 @@ module eos_gasradrec
  integer, public :: irecomb = 0 ! types of recombination energy to include for ieos=20
  logical, public :: gasradrec_rad = .true. ! include radiation energy and pressure in the gas EoS
  public :: equationofstate_gasradrec,calc_uT_from_rhoP_gasradrec,calc_uP_from_rhoT_gasradrec,&
-           read_options_eos_gasradrec,write_options_eos_gasradrec,eos_info_gasradrec,init_eos_gasradrec
+           read_options_eos_gasradrec,write_options_eos_gasradrec,eos_info_gasradrec,init_eos_gasradrec,&
+           get_derivs_gasradrec
  private
  real, parameter :: eoserr=2.e-15, W4err=1.e-2
 
@@ -121,19 +122,9 @@ end function exclude_radiation
 function get_cs2(d,T,X,Y,p,u,do_radiation) result(cs2)
  real,    intent(in) :: d,T,X,Y,p,u
  logical, intent(in), optional :: do_radiation
- real, parameter :: eps = 1.e-7
- logical :: do_radiation_local
- real    :: cs2,imu,u1,p1,dPdrho,dPdT,dudrho,dudT
+ real    :: cs2,dPdrho,dPdT,dudrho,dudT
 
- do_radiation_local = exclude_radiation(do_radiation)
-
- ! derivatives of P(rho,T) and u(rho,T) by one-sided differences
- call calc_uP_from_rhoT_gasradrec(d*(1.+eps),T,X,Y,u1,p1,imu,do_radiation_local)
- dPdrho = (p1-p)/(eps*d)
- dudrho = (u1-u)/(eps*d)
- call calc_uP_from_rhoT_gasradrec(d,T*(1.+eps),X,Y,u1,p1,imu,do_radiation_local)
- dPdT = (p1-p)/(eps*T)
- dudT = (u1-u)/(eps*T)
+ call get_derivs_gasradrec(d,T,X,Y,p,u,dPdrho,dPdT,dudrho,dudT,do_radiation)
 
  ! adiabatic sound speed along du = P/rho^2 drho; unlike the usual expression
  ! for Gamma_1, this does not assume u(rho,T) and P(rho,T) are thermodynamically
@@ -141,6 +132,32 @@ function get_cs2(d,T,X,Y,p,u,do_radiation) result(cs2)
  cs2 = dPdrho + dPdT*(p/d**2 - dudrho)/dudT
 
 end function get_cs2
+
+!-----------------------------------------------------------------------
+!+
+!  Partial derivatives of P(rho,T) and u(rho,T) by one-sided differences,
+!  given the pressure p and specific internal energy u already computed
+!  at (d,T). Inputs and outputs in cgs units
+!+
+!-----------------------------------------------------------------------
+subroutine get_derivs_gasradrec(d,T,X,Y,p,u,dPdrho,dPdT,dudrho,dudT,do_radiation)
+ real,    intent(in)  :: d,T,X,Y,p,u
+ real,    intent(out) :: dPdrho,dPdT,dudrho,dudT
+ logical, intent(in), optional :: do_radiation
+ real, parameter :: eps = 1.e-7
+ logical :: do_radiation_local
+ real    :: imu,u1,p1
+
+ do_radiation_local = exclude_radiation(do_radiation)
+
+ call calc_uP_from_rhoT_gasradrec(d*(1.+eps),T,X,Y,u1,p1,imu,do_radiation_local)
+ dPdrho = (p1-p)/(eps*d)
+ dudrho = (u1-u)/(eps*d)
+ call calc_uP_from_rhoT_gasradrec(d,T*(1.+eps),X,Y,u1,p1,imu,do_radiation_local)
+ dPdT = (p1-p)/(eps*T)
+ dudT = (u1-u)/(eps*T)
+
+end subroutine get_derivs_gasradrec
 
 !-----------------------------------------------------------------------
 !+

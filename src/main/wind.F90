@@ -192,13 +192,8 @@ subroutine init_wind(params,time_end,state,tau_lucy_init)
     state%dust_array(icgamma) = state%gamma
  endif
  state%dalpha_dr = 0.
- state%p = state%rho*Rg*state%Tg/state%mu
- if (isothermal) then
-    state%u = 1.
- else
-    state%u = state%p/((state%gamma-1.)*state%rho)
- endif
- state%c = sqrt(state%gamma*Rg*state%Tg/state%mu)
+ if (isothermal) state%u = 1.
+ call set_thermo(state)
  state%dt_force = .false.
  state%error    = .false.
 
@@ -297,9 +292,7 @@ subroutine wind_step(params,state)
     state%alpha     = 0.
     state%dalpha_dr = 0.
  end select
- state%c    = sqrt(state%gamma*Rg*state%Tg/state%mu)
- state%p    = state%rho*Rg*state%Tg/state%mu
- if (.not.isothermal) state%u    = state%p/((state%gamma-1.)*state%rho)
+ call set_thermo(state)
  if (idust_opacity == 2) state%dust_array(idalpha) = state%alpha
  if (idust_opacity == 3) state%dust_array(icalpha) = state%alpha
  !state%Tg   = state%p/(state%rho*Rg)*state%mu
@@ -461,10 +454,8 @@ subroutine wind_step(params,state)
  state%dt   = dt_next
  rho_old    = state%rho
 
- state%c    = sqrt(state%gamma*Rg*state%Tg/state%mu)
  state%rho  = params%Mdot/(4.*pi*state%r**2*state%v)
- state%p    = state%rho*Rg*state%Tg/state%mu
- if (.not.isothermal) state%u    = state%p/((state%gamma-1.)*state%rho)
+ call set_thermo(state)
 
  !calculate dust temperature using new r but old tau
  if (iget_tdust == 4) then
@@ -1197,9 +1188,27 @@ end subroutine warn_bound_wind
 
 !-----------------------------------------------------------------------
 !
+!  set pressure, sound speed and internal energy of the wind profile
+!  from its density and temperature, for the current equation of state
+!
+!-----------------------------------------------------------------------
+subroutine set_thermo(state)
+ use wind_equations, only:get_wind_thermo
+ type(wind_state), intent(inout) :: state
+ real :: u,c2,beta,theta,cv
+
+ call get_wind_thermo(state%rho,state%Tg,state%mu,state%gamma,state%p,u,c2,beta,theta,cv)
+ state%c = sqrt(c2)
+ if (.not.isothermal) state%u = u
+
+end subroutine set_thermo
+
+!-----------------------------------------------------------------------
+!
 !  specific internal energy (cgs) of the injected particles: the 1D wind
-!  is integrated as an ideal gas, so for a non-ideal equation of state
-!  compute u from the density and temperature of the wind profile
+!  is integrated with an ideal gas except for ieos=20, so for the other
+!  non-ideal equations of state compute u from the density and temperature
+!  of the wind profile
 !
 !-----------------------------------------------------------------------
 real function get_u_inject(state) result(u)

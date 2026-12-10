@@ -14,12 +14,12 @@ module wind_equations
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: dim, dust_formation, eos, options, physcon
+! :Dependencies: dim, dust_formation, eos, eos_gasradrec, options, physcon
 !
 
  implicit none
 
- public :: evolve_hydro,init_wind_equations
+ public :: evolve_hydro,init_wind_equations,get_wind_thermo
 
  private
 
@@ -298,15 +298,14 @@ subroutine calc_dvT_dr(r,v,T0,Rstar_cgs,Mdot_cgs,mu0,gamma0,alpha,dalpha_dr,Q,dQ
  real, intent(out) :: numerator, denominator
 
  real :: AA, BB, CC, c2, T, mu, gamma, pH, pH_tot, rho_cgs, pH2
+ real :: p, u, beta, theta, cv, geff
  real, parameter :: switch_tol = 3.d-2 !the solution is very sensitive to this parameter!
 
  T = T0
  mu = mu0
  gamma = gamma0
- if (update_muGamma) then
-    rho_cgs = Mdot_cgs/(4.*pi*r**2*v)
-    call calc_muGamma(rho_cgs, T, mu, gamma, pH_tot, pH, pH2)
- endif
+ rho_cgs = Mdot_cgs/(4.*pi*r**2*v)
+ if (update_muGamma) call calc_muGamma(rho_cgs, T, mu, gamma, pH_tot, pH, pH2)
 
 !Temperature law
  if (ieos == 6) then
@@ -324,40 +323,84 @@ subroutine calc_dvT_dr(r,v,T0,Rstar_cgs,Mdot_cgs,mu0,gamma0,alpha,dalpha_dr,Q,dQ
     endif
     dT_dr = -expT*T/r
  endif
+ !
+ ! general equation of state: theta = rho*(P/rho^2-du/drho)/(T*du/dT) and beta = (dP/dT)/(rho*du/dT)
+ ! (both equal gamma-1 for an ideal gas), c2 is the adiabatic sound speed squared and cv = du/dT
+ ! the expansion near the sonic point assumes an ideal gas with gamma = 1+theta
+ !
+ call get_wind_thermo(rho_cgs,T,mu,gamma,p,u,c2,beta,theta,cv)
+ geff = 1.+theta
  if (icooling == 0) then
     !isothermal or adiabatic expansion (no cooling)
-    c2 = gamma*Rg*T/mu
     denominator = 1.-c2/v**2
     numerator = (2.*r*c2 - Gg*Mstar_cgs*(1. - alpha))/(r**2*v)
     if (abs(denominator) < switch_tol) then
-       AA = ( 1.+gamma)*c2/v**3
-       BB = ((4.*gamma-2.)*r*c2-Gg*Mstar_cgs*(1.-alpha))/(r**2*v**2)
-       CC = ((4.*gamma-2.)*r*c2-Gg*Mstar_cgs*(2.-2.*alpha+r*dalpha_dr))/(r**3*v)
+       AA = ( 1.+geff)*c2/v**3
+       BB = ((4.*geff-2.)*r*c2-Gg*Mstar_cgs*(1.-alpha))/(r**2*v**2)
+       CC = ((4.*geff-2.)*r*c2-Gg*Mstar_cgs*(2.-2.*alpha+r*dalpha_dr))/(r**3*v)
        dv_dr = solve_q(AA, BB, CC)
     else
        dv_dr = numerator/denominator
     endif
-    dT_dr = (1. - gamma)*T*(2.*v + r*dv_dr)/(r*v)
+    dT_dr = -theta*T*(2.*v + r*dv_dr)/(r*v)
  else
     !expansion and cooling
-    c2 = gamma*Rg*T/mu
     denominator = 1.-c2/v**2
-    numerator = (2.*r*c2 - Gg*Mstar_cgs*(1.-alpha))/(r**2*v) + Q*(1.-gamma)/v**2
+    numerator = (2.*r*c2 - Gg*Mstar_cgs*(1.-alpha))/(r**2*v) - beta*Q/v**2
     if (abs(denominator) < switch_tol) then
-       AA = ( 1.+gamma)*c2/v**3
-       BB = ((4.*gamma-2.)*r*c2-Gg*Mstar_cgs*(1.-alpha))/(r**2*v**2) &
-               + (1.-gamma)*(2.+gamma)*Q/v**3
-       CC = ((4.*gamma-2.)*r*c2-Gg*Mstar_cgs*(2.-2.*alpha+r*dalpha_dr))/(r**3*v) &
-               - (2.*(gamma-1.)*gamma*Q)/(r*v**2) &
-               + (gamma-1.)*dQ_dr/v**2
+       AA = ( 1.+geff)*c2/v**3
+       BB = ((4.*geff-2.)*r*c2-Gg*Mstar_cgs*(1.-alpha))/(r**2*v**2) &
+               + (1.-geff)*(2.+geff)*Q/v**3
+       CC = ((4.*geff-2.)*r*c2-Gg*Mstar_cgs*(2.-2.*alpha+r*dalpha_dr))/(r**3*v) &
+               - (2.*(geff-1.)*geff*Q)/(r*v**2) &
+               + (geff-1.)*dQ_dr/v**2
        dv_dr = solve_q(AA, BB, CC)
     else
        dv_dr = numerator/denominator
     endif
-    dT_dr = (1.-gamma)*T*(2.*v + r*dv_dr)/(r*v)+(gamma-1.)*Q*mu/(Rg*v)
+    dT_dr = -theta*T*(2.*v + r*dv_dr)/(r*v) + Q/(cv*v)
  endif
  numerator = numerator * Rstar_cgs/sqrt(abs(c2))
 end subroutine calc_dvT_dr
+
+!-----------------------------------------------------------------------
+!+
+!  pressure, specific internal energy, adiabatic sound speed squared and
+!  the coefficients of the wind equations for the current equation of state
+!  (all in cgs). For an ideal gas theta = beta = gamma-1
+!+
+!-----------------------------------------------------------------------
+subroutine get_wind_thermo(rho,T,mu,gamma,p,u,c2,beta,theta,cv)
+ use physcon,        only:Rg
+ use options,        only:ieos
+ use eos,            only:X_in,Z_in
+ use eos_gasradrec,  only:calc_uP_from_rhoT_gasradrec,get_derivs_gasradrec
+ real, intent(in)  :: rho,T,mu,gamma
+ real, intent(out) :: p,u,c2,beta,theta,cv
+ real :: imu,dPdrho,dPdT,dudrho,dudT
+
+ if (ieos == 20) then
+    call calc_uP_from_rhoT_gasradrec(rho,T,X_in,1.-X_in-Z_in,u,p,imu)
+    call get_derivs_gasradrec(rho,T,X_in,1.-X_in-Z_in,p,u,dPdrho,dPdT,dudrho,dudT)
+    cv    = dudT
+    theta = rho*(p/rho**2-dudrho)/(T*dudT)
+    beta  = dPdT/(rho*dudT)
+    c2    = dPdrho + dPdT*(p/rho**2-dudrho)/dudT
+ else
+    p     = rho*Rg*T/mu
+    c2    = gamma*p/rho
+    theta = gamma-1.
+    beta  = gamma-1.
+    if (gamma > 1.) then
+       u  = p/((gamma-1.)*rho)
+       cv = Rg/(mu*(gamma-1.))
+    else !isothermal
+       u  = 0.
+       cv = huge(cv)
+    endif
+ endif
+
+end subroutine get_wind_thermo
 
 pure real function solve_q(a, b, c)
  real, intent(in) :: a, b, c
