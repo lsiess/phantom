@@ -887,32 +887,61 @@ subroutine test_muGamma()
   use dust_formation, only:init_muGamma, calc_muGamma, set_abundances
   use physcon,        only:mass_proton_cgs
   use units,          only:unit_density
+  use eos,            only:ieos,X_in
+  use ionization_mod, only:get_imurec,ionization_setup
   implicit none
 
-  real :: rho_cgs, T_min, T_max, T, T_old, T_step
-  real :: mu, gamma
+  real :: rho_cgs, log10_rho_cgs, T_min, T_max, T, T_old, T_step
+  real :: mu, gamma, imu
   real :: pH, pH_tot
   integer :: i, n_steps, iunit
 
-  rho_cgs = 1.0d-14
-  T_min = 1100.0
-  T_max = 3000.0
-  T_step = 10.0
+  select case(ieos)
+  case(2,5)
+    rho_cgs = 1.0d-14
+    T_min = 1100.0
+    T_max = 3000.0
+    T_step = 10.0
 
-  call set_abundances
-  call init_muGamma(rho_cgs, T_min, mu, gamma)
-  open(newunit=iunit,file='test_muGamma.txt',status='replace')
+    call set_abundances
+    call init_muGamma(rho_cgs, T_min, mu, gamma)
+    open(newunit=iunit,file='test_muGamma_eos2_5.txt',status='replace')
 
-  n_steps = nint((T_max - T_min)/T_step)
+    n_steps = nint((T_max - T_min)/T_step)
 
-  do i = 0, n_steps
-    T = T_min + i*T_step
-    T_old = T
-    call calc_muGamma(rho_cgs, T, mu, gamma, pH, pH_tot)
+    do i = 0, n_steps
+      T = T_min + i*T_step
+      T_old = T
+      call calc_muGamma(rho_cgs, T, mu, gamma, pH, pH_tot)
 
-    write(iunit,*)  T_old, T, mu, gamma
-  enddo
-  close(iunit)
+      write(iunit,*)  T_old, T, mu, gamma
+    enddo
+    close(iunit)
+
+  case(20)
+    call ionization_setup
+
+    log10_rho_cgs = -10.0
+    T_min = 100.0
+    T_max = 20000.0
+    T_step = 10.0
+
+    ! call set_abundances
+    ! call init_muGamma(rho_cgs, T_min, mu, gamma)
+    open(newunit=iunit,file='test_mu_eos20.txt',status='replace')
+
+    n_steps = nint((T_max - T_min)/T_step)
+
+    do i = 0, n_steps
+      T = T_min + i*T_step
+      
+      call get_imurec(log10_rho_cgs,T,X_in,1.-X_in,imu)
+
+      write(iunit,*)  T, 1. / imu
+    enddo
+    close(iunit)
+  
+  end select
 
 end subroutine test_muGamma
 
