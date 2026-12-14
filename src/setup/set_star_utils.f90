@@ -151,7 +151,7 @@ subroutine read_star_profile(iprofile,ieos,input_profile,gamma,polyk,ui_coef,&
        else
           eos_type = ieos
        endif
-       regrid_core = .false.  ! hardwired to be false for now
+       regrid_core = (isoftcore == 2)  ! use uniform core grid for fixed-entropy shooting
        mcore = mcore * umass / solarm ! mcore and rcore needed in solar units for set softened star
        rcore = rcore * udist / solarr
        call set_softened_core(eos_type,isoftcore,isofteningopt,regrid_core,rcore,mcore,r,den,pres,mtab,Xfrac,Yfrac,ierr)

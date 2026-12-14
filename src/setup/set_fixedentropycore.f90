@@ -135,7 +135,7 @@ subroutine calc_rho_and_pres(r,mcore,mh,rho,pres,Xcore,Ycore,iverbose)
 
     if (mass < 0.) then
        mcore = mcore * (1. - fac)
-    elseif (mass/msoft < 1d-10) then  ! m(r=0) sufficiently close to zero
+    elseif (mass/msoft < 1d-10 .and. ierr /= ierr_pres .and. ierr /= ierr_mass) then  ! m(r=0) sufficiently close to zero
        exit
     else
        mcore = mcore * (1. + fac)

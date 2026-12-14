@@ -199,7 +199,8 @@ pure subroutine get_eos_eT_from_rhop_mesa(rho,pres,eint,temp,guesseint)
  real                       :: err,eintguess,eint1,eint2,&
                                eint3,pres1,pres2,pres3,left,right,mid
  real, parameter            :: tolerance = 1d-15
- integer                    :: ierr
+ integer, parameter         :: maxits_bracket = 2000, maxits_bisect = 200
+ integer                    :: ierr,it
 
  if (present(guesseint)) then
     eintguess = guesseint
@@ -217,7 +218,9 @@ pure subroutine get_eos_eT_from_rhop_mesa(rho,pres,eint,temp,guesseint)
  right = pres - pres2
 
  ! If lower and upper bounds do not contain roots, extend them until they do
- do while (left*right > 0.)
+ it = 0
+ do while (left*right > 0. .and. it < maxits_bracket)
+    it = it + 1
     eint1 = 0.99 * eint1
     eint2 = 1.01 * eint2
     call getvalue_mesa(rho,eint1,2,pres1,ierr)
@@ -228,12 +231,25 @@ pure subroutine get_eos_eT_from_rhop_mesa(rho,pres,eint,temp,guesseint)
 
  ! Start bisecting
  err = huge(1.)
- do while (abs(err) > tolerance)
+ it = 0
+ do while (abs(err) > tolerance .and. it < maxits_bisect)
+    it = it + 1
     call getvalue_mesa(rho,eint1,2,pres1,ierr)
     call getvalue_mesa(rho,eint2,2,pres2,ierr)
     left  = pres - pres1
     right = pres - pres2
+    if (left == 0.) then
+       eint = eint1
+       exit
+    elseif (right == 0.) then
+       eint = eint2
+       exit
+    endif
     eint3 = 0.5*(eint2+eint1)
+    if (eint3 == eint1 .or. eint3 == eint2) then
+       eint = eint3
+       exit
+    endif
     call getvalue_mesa(rho,eint3,2,pres3,ierr)
     mid = pres - pres3
 
@@ -242,6 +258,9 @@ pure subroutine get_eos_eT_from_rhop_mesa(rho,pres,eint,temp,guesseint)
     elseif (right*mid < 0.) then
        eint1 = eint3
     elseif (mid == 0.) then
+       eint = eint3
+       exit
+    else
        eint = eint3
        exit
     endif
