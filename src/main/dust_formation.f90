@@ -213,7 +213,7 @@ subroutine init_dust_formation
 
  call set_abundances
 
- gamma = 5./3.
+!  gamma = 5./3.
  !initialize nucleation array
  if (do_nucleation) then
     ndust_prop              = n_nucleation
