@@ -1286,7 +1286,9 @@ subroutine output_extra_quantities(time,dumpfile,npart,particlemass,xyzh,vxyzu)
  use mesa_microphysics, only:getvalue_mesa
  use sortutils,         only:set_r2func_origin,r2func_origin,indexxfunc
  use ionization_mod,    only:ionisation_fraction,get_erec_cveff
- use dust_formation,    only:psat_C,eps,set_abundances,mass_per_H,chemical_equilibrium_light,calc_nucleation
+ use dust_formation,    only:eps,set_abundances,mass_per_H
+ use chemistry_moments, only:psat_C,chemical_equilibrium_light
+ use dust_moments,      only:calc_nucleation
  integer,          intent(in)    :: npart
  character(len=*), intent(in)    :: dumpfile
  real,             intent(in)    :: time,particlemass

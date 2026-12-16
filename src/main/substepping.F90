@@ -1132,6 +1132,7 @@ subroutine cooling_abundances_update(i,pmassi,xyzh,vxyzu,eos_vars,abundance,nucl
  use dust_moments,    only:evolve_moments
  use dust_formation,  only:calc_muGamma
  use cooling,         only:energ_cooling,cooling_in_step
+ use eos,             only:ieos,eos_outputs_mu,eos_outputs_gamma
  use units,           only:unit_density
 #ifdef KROME
  use part,            only: T_gas_cool
@@ -1176,12 +1177,12 @@ subroutine cooling_abundances_update(i,pmassi,xyzh,vxyzu,eos_vars,abundance,nucl
  !evolve dust chemistry and compute dust cooling
  if (do_nucleation) then
     call evolve_moments(dt, xyzh(:,i), vxyzu(4,i), nucleation(:,i), dust_temp(i), rhoi)
-    eos_vars(imu,i)    = nucleation(idmu,i)
-    eos_vars(igamma,i) = nucleation(idgamma,i)
+    if (.not. eos_outputs_mu(ieos))    eos_vars(imu,i)    = nucleation(idmu,i)
+    if (.not. eos_outputs_gamma(ieos)) eos_vars(igamma,i) = nucleation(idgamma,i)
  elseif (do_condensation) then
     call evolve_condensation(dt, xyzh(:,i), vxyzu(4,i), condensation(:,i), rhoi)
-    eos_vars(imu,i)    = condensation(icmu,i)
-    eos_vars(igamma,i) = condensation(icgamma,i)
+    if (.not. eos_outputs_mu(ieos))    eos_vars(imu,i)    = condensation(icmu,i)
+    if (.not. eos_outputs_gamma(ieos)) eos_vars(igamma,i) = condensation(icgamma,i)
  elseif (update_muGamma) then
     call calc_muGamma(rhoi*unit_density,eos_vars(itemp,i),eos_vars(imu,i),eos_vars(igamma,i),pH_tot,pH,pH2)
  endif
@@ -1201,11 +1202,11 @@ subroutine cooling_abundances_update(i,pmassi,xyzh,vxyzu,eos_vars,abundance,nucl
        ! cooling with stored dust temperature
        if (do_nucleation) then
           call energ_cooling(xyzh(1,i),xyzh(2,i),xyzh(3,i),vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                    dust_temp(i),nucleation(idmu,i),nucleation(idgamma,i),dust_prop=nucleation(:,i),&
+                    dust_temp(i),eos_vars(imu,i),eos_vars(igamma,i),dust_prop=nucleation(:,i),&
                     X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
        elseif (do_condensation) then
           call energ_cooling(xyzh(1,i),xyzh(2,i),xyzh(3,i),vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&
-                    dust_temp(i),condensation(icmu,i),condensation(icgamma,i),dust_prop=condensation(:,i),&
+                    dust_temp(i),eos_vars(imu,i),eos_vars(igamma,i),dust_prop=condensation(:,i),&
                     X_local=eos_vars(iX,i),Z_local=eos_vars(iZ,i))
        elseif (update_muGamma) then
           call energ_cooling(xyzh(1,i),xyzh(2,i),xyzh(3,i),vxyzu(4,i),rhoi,dt,divcurlv(1,i),dudtcool,&

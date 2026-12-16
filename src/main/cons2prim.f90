@@ -258,7 +258,8 @@ subroutine cons2prim_everything(npart,xyzh,vxyzu,dvdx,rad,eos_vars,radprop,&
                              iohm,ihall,nden_nimhd,eta_nimhd,iambi,get_partinfo,iphase,this_is_a_test,&
                              ndustsmall,itemp,igamma,ikappa,icv
  use part,              only:nucleation,condensation,icgamma,idgamma,icmu,idmu
- use eos,               only:equationofstate,ieos,eos_outputs_mu,done_init_eos,init_eos,gmw,X_in,Z_in,gamma,icooling
+ use eos,               only:equationofstate,ieos,eos_outputs_mu,eos_outputs_gamma,&
+                             done_init_eos,init_eos,gmw,X_in,Z_in,gamma,icooling
  use radiation_utils,   only:radiation_equation_of_state,get_opacity
  use dim,               only:mhd,maxvxyzu,maxphase,maxp,use_dustgrowth,do_condensation,&
                              do_radiation,nalpha,mhd_nonideal,do_nucleation,use_krome,update_muGamma
@@ -347,12 +348,12 @@ subroutine cons2prim_everything(npart,xyzh,vxyzu,dvdx,rad,eos_vars,radprop,&
           if (mui <= 0.) mui = gmw
        endif
        if (do_nucleation) then
-          mui    = nucleation(idmu,i)
-          gammai = nucleation(idgamma,i)
+          if (.not. eos_outputs_mu(ieos))    mui    = nucleation(idmu,i)
+          if (.not. eos_outputs_gamma(ieos)) gammai = nucleation(idgamma,i)
        endif
        if (do_condensation) then
-          mui    = condensation(icmu,i)
-          gammai = condensation(icgamma,i)
+          if (.not. eos_outputs_mu(ieos))    mui    = condensation(icmu,i)
+          if (.not. eos_outputs_gamma(ieos)) gammai = condensation(icgamma,i)
        endif
        if (update_muGamma) then
           mui    = eos_vars(imu,i)
@@ -377,6 +378,8 @@ subroutine cons2prim_everything(npart,xyzh,vxyzu,dvdx,rad,eos_vars,radprop,&
        eos_vars(itemp,i)  = temperaturei
        if (use_var_comp .or. eos_outputs_mu(ieos) .or. do_nucleation .or. &
            do_condensation .or. update_muGamma) eos_vars(imu,i) = mui
+       if (eos_outputs_gamma(ieos) .or. do_nucleation .or. &
+           do_condensation .or. update_muGamma) eos_vars(igamma,i) = gammai
 
        if (do_radiation) then
           if (temperaturei > tiny(0.)) then

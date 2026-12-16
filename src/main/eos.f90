@@ -738,7 +738,7 @@ subroutine get_TempPresCs(eos_type,xyzi,vxyzui,rhoi,tempi,presi,spsoundi,gammai,
  if (present(Zi))  Z = Zi
  use_gamma = .false.
  if (present(gammai)) then
-    if (gammai > 0.) use_gamma = .true.
+    if (gammai > 0. .or. eos_outputs_gamma(eos_type)) use_gamma = .true.
  endif
 
  if (maxvxyzu==4) then
@@ -756,8 +756,8 @@ subroutine get_TempPresCs(eos_type,xyzi,vxyzui,rhoi,tempi,presi,spsoundi,gammai,
 
  if (present(presi))    presi    = ponrhoi*rhoi
  if (present(spsoundi)) spsoundi = csi
- if (present(mui))     mui = mu
- if (present(gammai)) gammai = gamma
+ if (present(mui))                    mui    = mu
+ if (present(gammai) .and. .not. use_gamma) gammai = gamma
 
 end subroutine get_TempPresCs
 
