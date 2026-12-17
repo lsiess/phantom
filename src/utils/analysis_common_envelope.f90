@@ -1194,6 +1194,7 @@ subroutine star_stabilisation_suite(time,npart_in,particlemass,xyzh,vxyzu)
        npart_a = npart_a + 1 ! Count number of particles within "surface" of initial star dump
     endif
     ! Calculate residual of Virial theorem for fluid
+    tempi = -1.
     if (ieos == 2) then
        call equationofstate(ieos,ponrhoi,spsoundi,rhopart,xyzh(1,i),xyzh(2,i),xyzh(3,i),tempi,gamma_local=gamma)
     else
@@ -3694,6 +3695,7 @@ subroutine calc_gas_energies(particlemass,poten,xyzh,vxyzu,rad,xyzmh_ptmass,rhoi
  integer                                :: ierr
 
  rho_cgs = rhoi*unit_density
+ tempi = -1.
  phii = 0.
  call get_accel_sink_gas(nptmass,xyzh(1),xyzh(2),xyzh(3),xyzh(4),xyzmh_ptmass,fxi,fyi,fzi,phii)
  epoti = 2.*poten + particlemass * phii ! For individual particles, need to multiply 2 to poten to get \sum_j G*mi*mj/r
