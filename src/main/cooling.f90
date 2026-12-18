@@ -172,7 +172,7 @@ subroutine energ_cooling(xi,yi,zi,ui,rho,dt,divv,dudt,Tdust_in,mu_in,gamma_in,&
                          dust_prop,abund_in,duhydro,ipart,X_local,Z_local)
  use io,      only:fatal
  use dim,     only:nabundances,do_nucleation,do_condensation
- use eos,     only:gmw,gamma,ieos,get_temperature_from_u,X_in,Z_in,use_var_comp
+ use eos,     only:gmw,gamma,ieos,get_temperature_from_u,X_in,Z_in,use_var_comp,eos_outputs_gamma
  use chem,    only:get_extra_abundances
  use cooling_ism,            only:nabn,energ_cooling_ism,abund_default,abundc,abunde,abundo,abundsi
  use cooling_AGBwinds,       only:energ_cooling_AGB
@@ -206,7 +206,7 @@ subroutine energ_cooling(xi,yi,zi,ui,rho,dt,divv,dudt,Tdust_in,mu_in,gamma_in,&
     if (do_nucleation)   kappa = dust_prop(idkappa)
     if (do_condensation) kappa = dust_prop(ickappa)
  endif
- if (gammai < 1.) call fatal('energ_cooling','gamma < 1')
+ if (gammai < 1. .and. .not. eos_outputs_gamma(ieos)) call fatal('energ_cooling','gamma < 1')
  if (present(abund_in)) then
     abundi = abund_in
  elseif (icooling==4 .or. icooling==8) then
